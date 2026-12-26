@@ -1425,10 +1425,6 @@ export class ProviderRuntime implements ProviderPort {
     asked = false,
     renewsSignIn = asked,
   ) {
-    const deadline = Effect.timeoutOrElse({
-      duration: ACCOUNT_USAGE_READ_TIMEOUT_MS,
-      orElse: () => Effect.fail(new ProviderOperationFailed({ cause: new Error("Usage read timed out.") })),
-    });
     if (!scope) {
       const statuses = (this.status().providers ?? []).filter(
         (item) =>
@@ -1465,11 +1461,11 @@ export class ProviderRuntime implements ProviderPort {
             usage = normalizeAccountUsage(
               yield* readOpenCodeGoUsage(this.#credentials.apiKey("opencode")).pipe(
                 toProviderOperationFailed,
-                deadline,
+                usageReadDeadline,
               ),
             );
           } else if (provider === "cursor") {
-            usage = normalizeAccountUsage(yield* readCursorUsage().pipe(toProviderOperationFailed, deadline));
+            usage = normalizeAccountUsage(yield* readCursorUsage().pipe(toProviderOperationFailed, usageReadDeadline));
           } else if (provider === "kimi") {
             const cli = this.#cli.get(provider);
             if (!cli) return null;
@@ -1481,14 +1477,14 @@ export class ProviderRuntime implements ProviderPort {
                   (error) => renewsSignIn && foundExpiredSignIn(error),
                   () => this.#renewKimiSignIn(cli).pipe(Effect.andThen(read)),
                 ),
-                deadline,
+                usageReadDeadline,
               ),
             );
           } else if (provider === "openrouter" || provider === "deepseek") {
             const key = this.#credentials.apiKey(provider);
             if (!key) return null;
             const read = provider === "openrouter" ? readOpenRouterUsage(key) : readDeepSeekUsage(key);
-            usage = normalizeAccountUsage(yield* read.pipe(toProviderOperationFailed, deadline));
+            usage = normalizeAccountUsage(yield* read.pipe(toProviderOperationFailed, usageReadDeadline));
           } else {
             if (!showsAccountUsage(provider)) return null;
             const codexType = provider === "codex" ? this.#accounts.get(provider)?.type : undefined;
@@ -1506,9 +1502,11 @@ export class ProviderRuntime implements ProviderPort {
                 ? this.#idleUsageRead(provider)
                 : undefined;
             if (releasedCli) {
-              usage = yield* this.#readReleasedUsage(provider, releasedCli, defaultUsageModel(provider)).pipe(deadline);
+              usage = yield* this.#readReleasedUsage(provider, releasedCli, defaultUsageModel(provider)).pipe(
+                usageReadDeadline,
+              );
             } else if (idleRead) {
-              usage = yield* idleRead.pipe(deadline);
+              usage = yield* idleRead.pipe(usageReadDeadline);
               const first = usage.limits[0];
               if (kept && !(first && accountUsageHasReading(first)) && !usageWindowHasReset(kept)) return kept;
             } else {
@@ -1521,7 +1519,7 @@ export class ProviderRuntime implements ProviderPort {
               if (!this.#clients.has(provider)) yield* this.ensureProvider(provider);
               const client = this.#clients.get(provider);
               if (!client) return null;
-              usage = yield* this.#refreshUsage(client, defaultUsageModel(provider), false).pipe(deadline);
+              usage = yield* this.#refreshUsage(client, defaultUsageModel(provider), false).pipe(usageReadDeadline);
               const first = usage.limits[0];
               const last = this.#lastUsage.get(provider);
               if (last && !(first && accountUsageHasReading(first)) && !usageWindowHasReset(last)) return last;
@@ -1611,7 +1609,7 @@ export class ProviderRuntime implements ProviderPort {
       : releasedCli
         ? this.#releasedUsage.run(
             releasedUsageKey(scope.provider, scope.model),
-            this.#readReleasedUsage(scope.provider, releasedCli, scope.model).pipe(deadline),
+            this.#readReleasedUsage(scope.provider, releasedCli, scope.model).pipe(usageReadDeadline),
           )
         : undefined;
     if (!read) return { limits: [] };
@@ -1733,12 +1731,7 @@ export class ProviderRuntime implements ProviderPort {
       return Effect.succeed([]);
     const read = this.#providerAccounts.usage(provider, defaultUsageModel(provider), asked);
     if (asked) return read;
-    return read.pipe(
-      Effect.timeoutOrElse({
-        duration: ACCOUNT_USAGE_READ_TIMEOUT_MS,
-        orElse: () => Effect.fail(new ProviderOperationFailed({ cause: new Error("Usage read timed out.") })),
-      }),
-    );
+    return read.pipe(usageReadDeadline);
   }
 
   readonly usageResets = Effect.fn("ProviderRuntime.usageResets")(function* (
@@ -1750,10 +1743,7 @@ export class ProviderRuntime implements ProviderPort {
     const client = this.#clients.get(provider);
     if (client)
       yield* this.#refreshUsage(client, defaultUsageModel(provider), false).pipe(
-        Effect.timeoutOrElse({
-          duration: ACCOUNT_USAGE_READ_TIMEOUT_MS,
-          orElse: () => Effect.fail(new ProviderOperationFailed({ cause: new Error("Usage read timed out.") })),
-        }),
+        usageReadDeadline,
         this.#logUsageFailure(provider),
       );
     const own = this.#ownResetCredits.get(provider);
@@ -1850,10 +1840,7 @@ export class ProviderRuntime implements ProviderPort {
       ({ id, prompt }) =>
         readUsageText(`${id}/${CUSTOM_AGENT_DEFAULT_MODEL}`, prompt).pipe(
           toProviderOperationFailed,
-          Effect.timeoutOrElse({
-            duration: ACCOUNT_USAGE_READ_TIMEOUT_MS,
-            orElse: () => Effect.fail(new ProviderOperationFailed({ cause: new Error("Usage read timed out.") })),
-          }),
+          usageReadDeadline,
           Effect.map((answer) => answer?.slice(0, CUSTOM_AGENT_LIMITS.usageAnswer) ?? null),
           Effect.catch((error: ProviderOperationFailed) =>
             Effect.sync(() => {
@@ -4735,19 +4722,9 @@ export class ProviderRuntime implements ProviderPort {
   #signInRequiredMessage(provider: AgentProvider): string {
     return (
       this.#customProviderSignInMessage(provider) ??
-      (provider === "pi"
-        ? sourceText("error.provider.piSetup")
-        : provider === "muse"
-          ? sourceText("error.provider.museSignIn")
-          : provider === "inception"
-            ? sourceText("error.provider.inceptionSignIn")
-            : provider === "deepseek"
-              ? sourceText("error.provider.deepseekSignIn")
-              : provider === "openrouter"
-                ? sourceText("error.provider.openrouterSignIn")
-                : provider === "hermes"
-                  ? sourceText("error.provider.hermesSignIn")
-                  : agentProviderDescriptor(provider).signInMessage)
+      (provider === "hermes"
+        ? sourceText("error.provider.hermesSignIn")
+        : agentProviderDescriptor(provider).signInMessage)
     );
   }
 
@@ -5575,28 +5552,9 @@ export class ProviderRuntime implements ProviderPort {
         Effect.runFork(this.refreshUsageAfterLimit(client));
         return;
       }
-      if (client.provider === "codex") {
-        stderrLogger.warn("Codex logged a diagnostic.", { provider: client.provider, message });
-        return;
-      }
-      if (client.provider === "grok") {
-        stderrLogger.warn("Grok logged a diagnostic.", { provider: client.provider, message });
-        return;
-      }
-      if (client.provider === "hermes") {
-        stderrLogger.warn("Hermes logged a diagnostic.", { provider: client.provider, message });
-        return;
-      }
-      if (client.provider === "acp" && origin?.stderr) {
-        stderrLogger.warn("A custom agent logged a diagnostic.", { provider: client.provider, message });
-        return;
-      }
-      if (client.provider === "devin" && origin?.stderr) {
-        stderrLogger.warn("Devin logged a diagnostic.", { provider: client.provider, message });
-        return;
-      }
-      if (client.provider === "mistral") {
-        stderrLogger.warn("Mistral Vibe logged a diagnostic.", { provider: client.provider, message });
+      const diagnosticText = DIAGNOSTIC_LOG_TEXTS[client.provider];
+      if (diagnosticText && (origin?.stderr || (client.provider !== "acp" && client.provider !== "devin"))) {
+        stderrLogger.warn(diagnosticText, { provider: client.provider, message });
         return;
       }
       if (
@@ -6543,6 +6501,20 @@ export class ProviderOperationFailed extends Schema.TaggedError<ProviderOperatio
   cause: Schema.Defect(),
 }) {}
 const { sync: providerStep, rewrap: toProviderOperationFailed } = causeHelpers(ProviderOperationFailed);
+
+const usageReadDeadline = Effect.timeoutOrElse({
+  duration: ACCOUNT_USAGE_READ_TIMEOUT_MS,
+  orElse: () => Effect.fail(new ProviderOperationFailed({ cause: new Error("Usage read timed out.") })),
+});
+
+const DIAGNOSTIC_LOG_TEXTS: Partial<Record<AgentProvider, string>> = {
+  codex: "Codex logged a diagnostic.",
+  grok: "Grok logged a diagnostic.",
+  hermes: "Hermes logged a diagnostic.",
+  acp: "A custom agent logged a diagnostic.",
+  devin: "Devin logged a diagnostic.",
+  mistral: "Mistral Vibe logged a diagnostic.",
+};
 
 type CliSignInCommand = Extract<ReturnType<typeof requireProviderDriver>["signIn"], { kind: "cli-command" }>["command"];
 

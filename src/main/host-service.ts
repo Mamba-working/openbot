@@ -64,6 +64,7 @@ import type { HostRestartState } from "@openbot/contracts/team-protocol/host-upd
 import type { WorkflowSpotEvent, WorkflowSpotInput } from "@openbot/contracts/team-protocol/workflow-presence-v1";
 import { sourceText } from "@openbot/i18n/source";
 import { createOpenBotLogger, toLogValue } from "@openbot/logging";
+import { toTeamInvite } from "@openbot/team-client/remote-directory";
 import type { RequestReminder } from "@openbot/team-client/request-reminders";
 import {
   Cause,
@@ -109,6 +110,7 @@ import type { RemoteControlPolicyStore } from "./remote-control-policy-store";
 import type { RemoteDesktopRuntimePaths } from "./remote-desktop-runtime-artifact";
 import { appendRemoteDiagnosticLog } from "./remote-diagnostics";
 import { LOCAL_TEST_MEMBER_ID, RemoteScreenGateway, remoteControlDeclined } from "./remote-screen-gateway";
+import type { DevelopmentRemoteServerConnection } from "./remote-server-manager";
 import { RemoteWorkflowError, remoteDecode } from "./remote-service-effects";
 import { memberAuditChanges, memberAuditName, type ServerAuditStore } from "./server-audit-store";
 import { OWNER_PIN_KEY, type SidebarPinStore, sidebarPinKeyForPerson } from "./sidebar-pin-store";
@@ -1523,20 +1525,9 @@ export class HostService extends EventEmitter<HostEvents> {
   }
 
   readonly createDevelopmentConnection = Effect.fn("HostService.createDevelopmentConnection")(
-    function* (this: HostService): Effect.fn.Return<
-      {
-        serverId: string;
-        serverName: string;
-        apiUrl: string;
-        fingerprint: string;
-        publicKey: string;
-        username: string;
-        sessionToken: string;
-        role: TeamRole;
-      },
-      RemoteWorkflowError,
-      HostApiRuntime
-    > {
+    function* (
+      this: HostService,
+    ): Effect.fn.Return<DevelopmentRemoteServerConnection & { role: TeamRole }, RemoteWorkflowError, HostApiRuntime> {
       const identity = this.#options.store.getIdentity();
       const apiUrl = this.#localApiUrl();
       if (!identity || !apiUrl)
@@ -1777,17 +1768,7 @@ export class HostService extends EventEmitter<HostEvents> {
 
         const invites = yield* list(hostId);
         if (!this.#isActiveHost(hostId)) return this.#options.store.listInvites();
-        return invites
-          .filter((invite) => invite.revokedAt === null)
-          .map((invite) => ({
-            id: invite.inviteId,
-            role: invite.role,
-            email: invite.email,
-            expiresAt: new Date(invite.expiresAt).toISOString(),
-            usedAt: invite.usedAt === null ? null : new Date(invite.usedAt).toISOString(),
-            permanent: invite.permanent,
-            useCount: invite.useCount,
-          }));
+        return invites.filter((invite) => invite.revokedAt === null).map(toTeamInvite);
       }
       return this.#options.store.listInvites();
     },

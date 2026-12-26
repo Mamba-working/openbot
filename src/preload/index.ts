@@ -27,6 +27,7 @@ import {
   decodeAgentMemorySourceSettings,
   decodeAgentNewChatSettings,
   decodeAgentPlanCardSettings,
+  decodeAgentTemplateDetail,
   decodeAppStudioSetting,
   decodeBackgroundCompactionSetting,
   decodeBrowserProfileList,
@@ -476,7 +477,6 @@ import {
 } from "./shortcut-decoding";
 import {
   decodeAgentInstallation,
-  decodeAgentTemplateDetail,
   decodeAgentTemplatePreview,
   decodeAgentTemplatePublication,
   decodeGithubSkillSourceFromMain,
