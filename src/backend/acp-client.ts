@@ -607,6 +607,7 @@ interface AcpThread {
   outlivingPrompt: Deferred.Deferred<void> | null;
   responseEndedAt: number | null;
   transport: AcpConnection | null;
+  computerUseProcess: boolean;
   dynamicTools: DynamicToolNamespace[];
   workspaceRoots: string[];
   computerUse: boolean;
@@ -684,6 +685,8 @@ const COMPACT_COMMAND = "/compact";
 const ACP_COMPACTION_CONTEXT_RATIO = 0.6;
 
 const ACP_IDLE_SESSION_LIMIT = 1;
+
+const ACP_IDLE_COMPUTER_USE_PROCESS_LIMIT = 3;
 
 const ACP_SESSION_CLOSE_WAIT_MS = 10_000;
 
@@ -975,6 +978,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     scope: () => this.#scope,
     releaseAfterMs: ACP_SESSION_IDLE_RELEASE_MS,
     idleLimit: ACP_IDLE_SESSION_LIMIT,
+    separateIdle: {
+      limit: ACP_IDLE_COMPUTER_USE_PROCESS_LIMIT,
+      holds: (thread) => thread.computerUseProcess && thread.transport !== null,
+    },
     canRelease: (thread) =>
       this.#loadsSessions &&
       (thread.transport !== null || this.#closesSessions) &&
@@ -1537,6 +1544,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
 
   releaseIdleThreads(): Effect.Effect<void, ProviderClientOperationError> {
     return this.#threads.releaseIdle();
+  }
+
+  releaseExtraIdleThreads(): Effect.Effect<void, ProviderClientOperationError> {
+    return this.#threads.releaseExtraIdle();
   }
 
   readonly releaseQuietBackgroundThreads = Effect.fn("AcpAgentClient.releaseQuietBackgroundThreads")(function* (
@@ -3317,6 +3328,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
               outlivingPrompt: null,
               responseEndedAt: null,
               transport: sessionTransport,
+              computerUseProcess: this.#handsOffComputerUse(usable, handoff.servers),
               dynamicTools,
               workspaceRoots: additionalDirectories,
               ...mcpScope,
