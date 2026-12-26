@@ -2163,6 +2163,8 @@ try {
       const [routine] = await morningRoutines(page, main.id);
       assert.ok(routine?.trigger.kind === "schedule");
       assert.deepEqual(routine.trigger.schedule, { kind: "daily", time: "09:00" });
+      const { acceptedAt } = JSON.parse((await savedMorning(page)) ?? "{}");
+      assert.equal(new Date(acceptedAt).getHours(), 5);
     },
   );
 
