@@ -451,16 +451,7 @@ function AgentMessageGroupMarker(
         {...history.button}
         aria-label={buttonName()}
       >
-        <span class="chat-action-avatar-stack" aria-hidden="true">
-          <For each={agentIds().slice(0, 3)}>
-            {(agentId) => (
-              <AgentAvatar
-                agent={props.agents.find((agent) => agent.id === agentId)}
-                class="chat-action-agent-avatar"
-              />
-            )}
-          </For>
-        </span>
+        <AvatarStack agents={props.agents} agentIds={agentIds()} />
         <span>{agentsLabel()}</span>
       </Button>
       <time class="chat-action-marker-time" datetime={props.group.timestamp}>
@@ -531,16 +522,7 @@ function ActivityGroupMarker(props: { group: ActivityGroupMarkerModel; agents: A
             </MarkerIcon>
             <span>{t("chat.marker.activityGroup.earlier", { count: count() })}</span>
             <Show when={agentIds().length > 0}>
-              <span class="chat-action-avatar-stack" aria-hidden="true">
-                <For each={agentIds().slice(0, 3)}>
-                  {(agentId) => (
-                    <AgentAvatar
-                      agent={props.agents.find((agent) => agent.id === agentId)}
-                      class="chat-action-agent-avatar"
-                    />
-                  )}
-                </For>
-              </span>
+              <AvatarStack agents={props.agents} agentIds={agentIds()} />
             </Show>
             <ChevronDown class="chat-action-activity-chevron" aria-hidden="true" />
           </Button>
@@ -682,8 +664,8 @@ function SingleChatActionMarker(
               <RoutineTarget
                 routineId={marker().routineId}
                 routineName={marker().routineName}
-                icon={statusIcon(routineMarkerStatus(marker().status))}
-                status={routineMarkerStatus(marker().status)}
+                icon={statusIcon(runMarkerStatus(marker().status))}
+                status={runMarkerStatus(marker().status)}
                 available={props.routineAvailable !== false}
                 onOpenRoutine={props.onOpenRoutine}
               />
@@ -840,7 +822,7 @@ function HostedSiteTarget(props: {
 }) {
   const { t } = useText();
   const name = () => props.marker.hostname ?? props.marker.title;
-  const status = () => hostedSiteMarkerStatus(props.marker.status);
+  const status = () => runMarkerStatus(props.marker.status);
   const interactive = () =>
     props.marker.status === "succeeded" &&
     props.marker.action !== "delete" &&
@@ -906,16 +888,7 @@ function AgentTarget(props: {
               recipients().map((delivery) => props.agents.find((agent) => agent.id === delivery.agentId)),
             )}
           >
-            <span class="chat-action-avatar-stack" aria-hidden="true">
-              <For each={recipients().slice(0, 3)}>
-                {(delivery) => (
-                  <AgentAvatar
-                    agent={props.agents.find((agent) => agent.id === delivery.agentId)}
-                    class="chat-action-agent-avatar"
-                  />
-                )}
-              </For>
-            </span>
+            <AvatarStack agents={props.agents} agentIds={recipients().map((delivery) => delivery.agentId)} />
             <span>{t("chat.marker.agentCount", { count: recipients().length })}</span>
           </DropdownMenu.Trigger>
           <DropdownMenu.Content class="chat-action-agent-menu">
@@ -1224,6 +1197,18 @@ function markerLabel(
   return t("chat.marker.run.cancelled");
 }
 
+function AvatarStack(props: { agents: AgentProfile[]; agentIds: string[] }) {
+  return (
+    <span class="chat-action-avatar-stack" aria-hidden="true">
+      <For each={props.agentIds.slice(0, 3)}>
+        {(agentId) => (
+          <AgentAvatar agent={props.agents.find((agent) => agent.id === agentId)} class="chat-action-agent-avatar" />
+        )}
+      </For>
+    </span>
+  );
+}
+
 function agentTargetStyle(agent: AgentProfile | undefined): string | undefined {
   return agent
     ? `--chat-action-agent-color: ${avatarHeadColor(agent.avatarSeed, agent.avatarHue, agent.avatarColor ?? null)}`
@@ -1292,14 +1277,6 @@ function markerAccessibleLabel(
   return t("chat.marker.accessible.named", { label, name: marker.routineName });
 }
 
-function hostedSiteMarkerStatus(
-  status: Extract<ChatActionMarkerModel, { kind: "hosted-site" }>["status"],
-): ChatActionMarkerStatus {
-  if (status === "running") return "in-progress";
-  if (status === "succeeded") return "completed";
-  return status;
-}
-
 function hostedSiteIcon(status: Extract<ChatActionMarkerModel, { kind: "hosted-site" }>["status"]) {
   if (status === "running") return LoaderCircle;
   if (status === "succeeded") return Globe2;
@@ -1307,8 +1284,8 @@ function hostedSiteIcon(status: Extract<ChatActionMarkerModel, { kind: "hosted-s
   return CirclePause;
 }
 
-function routineMarkerStatus(
-  status: Extract<ChatActionMarkerModel, { kind: "routine-run" }>["status"],
+function runMarkerStatus(
+  status: Extract<ChatActionMarkerModel, { kind: "hosted-site" | "routine-run" }>["status"],
 ): ChatActionMarkerStatus {
   if (status === "running") return "in-progress";
   if (status === "succeeded") return "completed";

@@ -142,13 +142,7 @@ export const prepareTeamInvite = Effect.fn("Email.prepareTeamInvite")(function* 
   yield* smtpValidate(() => {
     validateEmail(message.email, "recipient");
     validateEmail(message.inviterEmail, "inviter");
-    if (
-      !message.serverName.trim() ||
-      message.serverName.length > INPUT_LIMITS.serverName ||
-      hasHeaderBreak(message.serverName)
-    ) {
-      throw new Error("smtp_invalid_server_name");
-    }
+    validateServerName(message.serverName);
     if (!isCanonicalInviteUrl(message.inviteUrl)) {
       throw new Error("smtp_invalid_invite_url");
     }
@@ -170,13 +164,7 @@ export const prepareOwnerTransferEmail = Effect.fn("Email.prepareOwnerTransfer")
   yield* smtpValidate(() => {
     validateEmail(message.email, "recipient");
     validateEmail(message.fromEmail, "inviter");
-    if (
-      !message.serverName.trim() ||
-      message.serverName.length > INPUT_LIMITS.serverName ||
-      hasHeaderBreak(message.serverName)
-    ) {
-      throw new Error("smtp_invalid_server_name");
-    }
+    validateServerName(message.serverName);
     if (!/^https:\/\/[^\s]+$/u.test(message.appUrl) && !/^http:\/\/localhost(:\d+)?\/[^\s]*$/u.test(message.appUrl)) {
       throw new Error("smtp_invalid_invite_url");
     }
@@ -194,9 +182,7 @@ export const prepareOwnerTransferEmail = Effect.fn("Email.prepareOwnerTransfer")
 function prepareServerEmail(email: string, serverName: string, render: () => RenderedEmail) {
   return smtpValidate(() => {
     validateEmail(email, "recipient");
-    if (!serverName.trim() || serverName.length > INPUT_LIMITS.serverName || hasHeaderBreak(serverName)) {
-      throw new Error("smtp_invalid_server_name");
-    }
+    validateServerName(serverName);
     return { email, content: render() };
   });
 }
@@ -606,6 +592,12 @@ function validateConfig(config: SmtpEmailConfig): void {
 function validateUsername(value: string): void {
   if (!value || value.length > INPUT_LIMITS.email || !/^[\x21-\x7e]+$/u.test(value)) {
     throw new Error("smtp_invalid_username");
+  }
+}
+
+function validateServerName(value: string): void {
+  if (!value.trim() || value.length > INPUT_LIMITS.serverName || hasHeaderBreak(value)) {
+    throw new Error("smtp_invalid_server_name");
   }
 }
 

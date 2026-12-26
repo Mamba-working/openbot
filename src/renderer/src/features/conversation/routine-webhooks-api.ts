@@ -16,7 +16,7 @@ import type {
   WebhookSecret,
   WebhookTestResult,
 } from "@openbot/contracts/ipc-events";
-import { runTeamEffect } from "@openbot/team-client";
+import { runTeamRequest } from "@openbot/team-client";
 import {
   deleteEventRoutine,
   getEventStatus,
@@ -33,7 +33,6 @@ import {
   testEventRoutine,
 } from "@openbot/team-client/team-admin-requests";
 import type { TeamApiRequest } from "@openbot/team-client/team-api-requests";
-import { Effect } from "effect";
 import {
   remoteRoutineRecovery,
   serverCanAdminister,
@@ -137,15 +136,13 @@ export function webEventRoutinesApi(
   enabled: Partial<Record<EventRoutinesPart, () => boolean>> = {},
 ): EventRoutinesApi {
   const has = (part: EventRoutinesPart) => enabled[part]?.() ?? false;
-  const run = <A>(effect: Effect.Effect<A, { readonly cause: unknown }>): Promise<A> =>
-    runTeamEffect(effect.pipe(Effect.mapError((error) => error.cause)));
-  const listRuns = (input: ListEventRoutineRunsInput) => run(listEventRoutineRuns(request, input));
-  const sendTestEvent = (input: EventRoutineRef) => run(sendEventRoutineTestEvent(request, input));
-  const setSecret = (input: SetWebhookSecretInput) => run(setEventRoutineSecret(request, input));
-  const giveSecretToAgent = (input: EventRoutineRef) => run(giveEventRoutineSecretToAgent(request, input));
+  const listRuns = (input: ListEventRoutineRunsInput) => runTeamRequest(listEventRoutineRuns(request, input));
+  const sendTestEvent = (input: EventRoutineRef) => runTeamRequest(sendEventRoutineTestEvent(request, input));
+  const setSecret = (input: SetWebhookSecretInput) => runTeamRequest(setEventRoutineSecret(request, input));
+  const giveSecretToAgent = (input: EventRoutineRef) => runTeamRequest(giveEventRoutineSecretToAgent(request, input));
   const webhookDomain: WebhookDomainApi = {
-    get: () => run(getWebhookDomain(request)),
-    set: (input) => run(setWebhookDomain(request, input)),
+    get: () => runTeamRequest(getWebhookDomain(request)),
+    set: (input) => runTeamRequest(setWebhookDomain(request, input)),
   };
   return {
     get listRuns() {
@@ -163,9 +160,9 @@ export function webEventRoutinesApi(
     get webhookDomain() {
       return has("domain") ? webhookDomain : undefined;
     },
-    getStatus: () => run(getEventStatus(request)),
+    getStatus: () => runTeamRequest(getEventStatus(request)),
     listRoutines: (input) =>
-      run(
+      runTeamRequest(
         listEventRoutines(
           request,
           input,
@@ -178,10 +175,12 @@ export function webEventRoutinesApi(
         ),
       ),
     saveRoutine: (input) =>
-      run(saveEventRoutine(request, input, has("recovery"), has("runPlaces"), has("once"), has("onceTimezone"))),
-    deleteRoutine: (input) => run(deleteEventRoutine(request, input)),
-    testRoutine: (input) => run(testEventRoutine(request, input)),
-    rotateSecret: (input) => run(rotateEventRoutineSecret(request, input)),
-    listActivity: (input) => run(listEventActivity(request, input)),
+      runTeamRequest(
+        saveEventRoutine(request, input, has("recovery"), has("runPlaces"), has("once"), has("onceTimezone")),
+      ),
+    deleteRoutine: (input) => runTeamRequest(deleteEventRoutine(request, input)),
+    testRoutine: (input) => runTeamRequest(testEventRoutine(request, input)),
+    rotateSecret: (input) => runTeamRequest(rotateEventRoutineSecret(request, input)),
+    listActivity: (input) => runTeamRequest(listEventActivity(request, input)),
   };
 }
