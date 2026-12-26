@@ -58,6 +58,14 @@ message and keeps the turn open. Do not use a Stop hook for this: with one, newe
 `stop_hook_summary` row, and the history reader then lost the turns after a compaction.
 When the agent still writes nothing, OpenBot shows its no-answer notice.
 
+After an accepted call of these quiet tools, a `PostToolUse` hook adds a short note (`noteAfterQuietCall`,
+#41921). Without it, the tool result is the last row of a turn that ends with no text. When OpenBot
+resumes such a session, the CLI then adds "No response requested." as an answer of the agent
+(anthropics/claude-code#109781), and the agent reads it as its own mistake. The note does not end the
+turn, so a later text still shows. A failed call gets no note. Claude Code saves the note as an
+`attachment` row, so the history reader takes the last message that has only attachment rows after it
+as the end of the conversation.
+
 `tool_search` uses local keyword matching. Exact names come first, then word matches, with stable
 catalog order for ties. It returns five results by default and at most ten. It accepts `queries`, or
 one `query` string, because models often send one string. Up to three strong results, an exact name or
@@ -872,6 +880,15 @@ reaches 0.65 of the compaction point, through the optional `AgentClient.prepareC
 compaction, a provider, model or effort change, a session rotate, the thread's end, or the switch
 going off drops it through `discardPreparedCompaction`. The state is in memory only: a restart loses
 it, and the thread then compacts as before.
+
+A failed preparation, or a ready Claude copy that was discarded, is tried again after the next turn
+ends, with at most 2 failures until the thread compacts (#41928). A new model or effort, or the switch
+going off, starts the count again. A preparation that a provider stop interrupts is not a failure. A
+provider answers `later` while it cannot prepare yet, for example while Claude still has background
+work. That does not count as a failure. `unsupported` is not tried again. The log has one line for each
+failure, and one line for each reason why OpenBot did not prepare a copy or did not use a ready Claude
+copy. A chat with background work at the end of each turn, or one long turn that passes the limit,
+still compacts in the turn.
 
 - Pi copies the session file and runs `compact` in a second Pi on a `--fork` of the copy. It gives the
   summary to the live Pi's extension (`/openbot-prepared-compaction`). Pi's next compaction takes it in

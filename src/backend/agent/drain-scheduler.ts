@@ -206,6 +206,7 @@ export interface DrainHooks {
   signInWait(agentId: string, provider: AgentProvider): void;
   stoppedTurnBlocks(agentId: string): boolean;
   waitsForStoppedTurn(agentId: string): boolean;
+  routineRunStarts(agentId: string, threadId: string): void;
   waitsForPersonInTurn(agentId: string, turnId: string): boolean;
 }
 
@@ -1847,6 +1848,7 @@ export class DrainScheduler {
       if (this.#hooks.turnEndState(response.turn.id) === null) snapshot.activeTurnId = response.turn.id;
       confirmedTurnId = response.turn.id;
       acceptRoutineContext?.();
+      if (routineRun) this.#hooks.routineRunStarts(agent.id, this.#conversation.publicThreadId(agent.id, threadId));
       this.#hooks.clearStopNote(threadId, sentStopNotes.get(threadId));
       if (stoppedPrograms) this.#hooks.stoppedProgramsTold(agent.id, stoppedPrograms);
       this.#clearRefusals(agent.id);
