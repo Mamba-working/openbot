@@ -3363,6 +3363,18 @@ An expired sign-in token that the reader finds in the provider's own file (Kimi)
 wait, also not from the refresh or the reading before it: the first read after the CLI renewed the token gets the usage. **Refresh usage** still says that the
 usage could not be read while the token is expired.
 
+When ChatGPT refuses a read because of the sign-in, `ProviderRuntime.#checkRefusedSignIn` asks the Codex that runs
+to renew it (`account/read` with `refreshToken: true`), because that process still lists an account whose sign-in
+ended. The state changes only when Codex then lists no account, or says that the sign-in was refused. A renewal that
+works, a server error and a 403 change nothing. A new Codex process can give the same refusal as an error of its first
+`account/read` in place of an empty account, so a start reads both as no sign-in (`codexRefusedSignIn`). OpenBot never sends the refresh token itself. For the first account, the old reading goes away at once and
+Codex starts again when its work ends (`#leaveEndedSignIn`). A restart that fails is tried again at the next refused
+read. When the new process still lists the account, its own refused read ends the sign-in with no other start, so
+there is no restart loop; with added accounts the row then stays without numbers. The new process finds no
+sign-in, so ChatGPT asks for one, or only the first row is signed out when there are added accounts. An added account
+is signed out at once (`#signedOutByUsageRead`). `scripts/codex-ended-sign-in-e2e.ts` checks this with a fake Codex
+(#42025).
+
 A window that resets after the last read starts a read before the four minutes end, but not during the
 wait after a failure; a window that had already reset when the provider sent the reading does not.
 
@@ -3375,8 +3387,11 @@ reset credits, so the next poll reads at once and no view shows the old login's 
 started before the reset does not set the next read time. For Gemini (`retriesUsageAfterRecovery` in
 `src/backend/provider-drivers.ts`), a start of its own CLI and a wake of the computer, after the network
 check, also end the wait after a failed read, so the next poll reads again; the kept reading stays, and a
-read that started before does not set the wait again. Claude and Codex keep the wait, which protects their
-per-login usage endpoint. An account check or a usage reset of an
+read that started before does not set the wait again. For Claude and Codex (`retriesUsageAfterWake`), only the
+wake ends the wait, for the provider's own sign-in and for each account after the first: a read that failed
+because the network was not back yet does not hold the usage (#42076). A start of their CLI keeps the wait, which
+protects their per-login usage endpoint. An account after the first whose read failed stays in the usage with
+`readFailed` when it has no valid reading, as the provider's own sign-in does. An account check or a usage reset of an
 account after the first also counts as a read.
 
 A usage-limit hold reads the usage of its own account and model. When no agent process of that account runs,
