@@ -74,10 +74,11 @@ export function FirstMorningPrompt(props: FirstMorningPromptProps) {
 
   const offer = createMemo(() => {
     const now = offeredAt();
-    const { firstRunAt, timezone, schedule, endsAt } = firstMorningPlan(now, localTimeZone());
+    const plan = firstMorningPlan(now, localTimeZone());
+    const { firstRunAt, timezone, schedule, endsAt } = plan;
     const last = lastMorning(schedule, timezone, now, endsAt);
     const choices: FirstMorningChoice[] = [
-      { label: t("onboarding.chat.morning.yes"), run: props.morning.accept },
+      { label: t("onboarding.chat.morning.yes"), run: () => props.morning.accept(plan) },
       { label: t("onboarding.chat.phone.no"), run: props.morning.decline },
     ];
     return {

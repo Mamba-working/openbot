@@ -903,6 +903,14 @@ the desktop app or in the storage of the browser, not encrypted by OpenBot. Only
 the message. The copy is deleted when the message is sent, edited or removed, when you sign out, when you no
 longer have that server, and when another account signs in.
 
+After the first task with your first agent, OpenBot can offer to repeat the task each morning. For this
+offer, the desktop app and the web client keep the IDs of the account, server, agent and routine, the
+times, and the text of your task in the same local storage, not encrypted by OpenBot. The text is deleted when
+you accept or refuse the offer. An offer older than 7 days, and the record of a routine that you accepted
+more than 14 days ago, are deleted at the next start of the app. When you refuse, a record with no text
+stays, so that OpenBot does not ask again. All of it is deleted when you sign out or no longer have that
+server.
+
 The desktop app and the web client keep a copy of the agent and channel pictures that they loaded
 from a joined server, so that the agent pictures show while the server is offline, for example during its
 restart for an update. The desktop app keeps the copies in the `remote-pictures` folder of its data
@@ -1329,7 +1337,24 @@ payment, the message contains the license tier, the number of users, the list pr
 applies, the currency, the billing period, and the date of the next payment. When a renewal payment fails, the message contains
 the license tier, the number of users, the amount due, the currency, the date of the next payment
 try, and the link to the Stripe page of the invoice. When a paid license ends, the message contains
-the license tier, the number of users, and whether it ended after a failed payment. The HTML version of a message loads the OpenBot logo from `openbot.run` when
+the license tier, the number of users, and whether it ended after a failed payment.
+
+When a renewal payment of a server plan fails, a message goes to the account address. It contains the plan
+name, the server name, the storage size when you bought more storage or a custom size, the amount due, the
+currency, the date of the next payment try, and a link to Billing in the web app. While the payment stays
+open, the service sends one reminder after 5 days and a last one after 11 days, for a server plan and for a
+license. A license reminder contains the license tier, the number of users, the amount due, the currency
+and the date of the next payment try. To send each message one time, the account service stores the Stripe
+subscription ID, the account ID, the Stripe invoice ID, the kind of product, the current reminder, the
+failure, read and next send times, the attempt count and whether the payment is open in D1. It deletes this
+record when you close your account.
+
+When you ask for it on your phone, the service emails the download link of the desktop app to your account
+address. The message contains the setup steps and no other data of yours. The service sends at most 3 of
+these messages to an address in each UTC day. To count them, it keeps a keyed hash of the address, the day
+and the number of messages, and deletes them after 7 days.
+
+The HTML version of a message loads the OpenBot logo from `openbot.run` when
 the mail client shows images. The image address is the same in every message and identifies no
 recipient.
 

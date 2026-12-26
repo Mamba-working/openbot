@@ -1,6 +1,5 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -27,6 +26,7 @@ import { BillingSales } from "../src/server/billing-sales";
 import { defaultCheckoutInterval, parseCheckoutIntervalMode } from "../src/server/checkout-interval";
 import { SalesAnalyticsDelivery } from "../src/server/sales-analytics-delivery";
 import { requireWorkerBindings } from "../src/server/types";
+import { createChecks, reportChecks } from "./e2e-checks";
 import { createFileRoute, shimRouteHandler } from "./file-route-shim";
 import { sqliteD1 } from "./sqlite-d1";
 
@@ -41,8 +41,7 @@ const app = resolve(import.meta.dirname, "..");
 const out = resolve(app, "../../.openbot-build/checkout-interval");
 const origin = "https://account.openbot.test";
 const now = Date.now();
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-const check = (name: string, passed: boolean, detail?: unknown) => checks.push({ name, passed, detail });
+const { checks, check } = createChecks();
 const pending: Promise<unknown>[] = [];
 const tracked: TrackedAction[] = [];
 const sessions: URLSearchParams[] = [];
@@ -399,11 +398,4 @@ try {
   globalThis.fetch = originalFetch;
 }
 
-const failed = checks.filter((entry) => !entry.passed);
-await mkdir(out, { recursive: true });
-await writeFile(join(out, "report.json"), `${JSON.stringify({ passed: failed.length === 0, checks }, null, 2)}\n`);
-for (const entry of checks) console.log(`${entry.passed ? "PASS" : "FAIL"} ${entry.name}`);
-if (failed.length > 0) {
-  console.error(JSON.stringify(failed, null, 2));
-  process.exit(1);
-}
+if (!(await reportChecks(out, checks))) process.exit(1);

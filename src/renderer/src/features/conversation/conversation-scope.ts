@@ -595,9 +595,6 @@ export function createConversationViewScope(props: ConversationProps) {
     clearChatErrors(target);
     setRetriedTurn({ key: composerDraftKey(target), model: model ?? null });
   }
-  async function retrySilentTurn(turnId: string): Promise<void> {
-    await retryTurn(turnId);
-  }
   const dismissRetriedTurn = () => setRetriedTurn(null);
   let retriedTurnRunning = false;
   createEffect(
@@ -3810,7 +3807,7 @@ export function createConversationViewScope(props: ConversationProps) {
     retryingTurn,
     retryTurnCall,
     retryCurrentTurn,
-    retrySilentTurn,
+    retryTurn,
     dismissRetriedTurn,
     currentChatConversationKey,
     currentKeptRecording,

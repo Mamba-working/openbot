@@ -2151,6 +2151,22 @@ try {
   );
 
   await run(
+    "Save the time that the morning offer shows, also when the hour changes before the answer",
+    "new-workspace-with-morning-offer",
+    async (page) => {
+      const tonight = (minutes: number) => new Date(new Date().setHours(4, minutes, 0, 0));
+      await page.clock.setSystemTime(tonight(50));
+      const main = await finishFirstTask(page);
+      await page.clock.setSystemTime(tonight(70));
+      await select(page, t("onboarding.chat.morning.yes"));
+      await choice(page, t("onboarding.chat.morning.undo")).waitFor();
+      const [routine] = await morningRoutines(page, main.id);
+      assert.ok(routine?.trigger.kind === "schedule");
+      assert.deepEqual(routine.trigger.schedule, { kind: "daily", time: "09:00" });
+    },
+  );
+
+  await run(
     "Keep the morning task and see its first result in the chat",
     "new-workspace-with-morning-offer",
     async (page) => {

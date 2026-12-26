@@ -310,6 +310,10 @@ import {
   ROUTINE_END_TIMES_ROUTES,
   type RoutineEndTimeEntry,
 } from "@openbot/contracts/team-protocol/routine-end-times-v1";
+import {
+  decodeRoutineFailureHolds,
+  ROUTINE_FAILURE_HOLDS_ROUTES,
+} from "@openbot/contracts/team-protocol/routine-failure-holds-v1";
 import { ROUTINE_MODELS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-models-v1";
 import { ROUTINE_RECOVERY_CAPABILITY } from "@openbot/contracts/team-protocol/routine-recovery-v1";
 import { ROUTINE_RESULTS_CAPABILITY } from "@openbot/contracts/team-protocol/routine-results-v1";
@@ -597,7 +601,6 @@ import {
   listArchivedAgentTasks,
   listAttentionQueue,
   listMessagePins,
-  listRoutineFailureHolds,
   loadInstanceTransferSummary,
   markAgentThreadRead,
   prepareVoiceAgent,
@@ -1592,7 +1595,8 @@ export function createHostRequestActions({
     setRoutineModel: (input, serverId) => runTeamRequest(setRoutineModel(routineModelsApi(serverId), input)),
     loadRoutineEndTimes: async (agentId, serverId) =>
       endTimesApi(serverId)("POST", ROUTINE_END_TIMES_ROUTES.list, decodeRoutineEndTimes, { agentId }),
-    loadRoutineFailureHolds: async (agentId, serverId) => listRoutineFailureHolds(failureHoldsApi(serverId), agentId),
+    loadRoutineFailureHolds: async (agentId, serverId) =>
+      failureHoldsApi(serverId)("POST", ROUTINE_FAILURE_HOLDS_ROUTES.list, decodeRoutineFailureHolds, { agentId }),
     setRoutineEndTime: async (input, serverId) => {
       const saved = await endTimesApi(serverId)("POST", ROUTINE_END_TIMES_ROUTES.set, decodeRoutineEndTime, input);
       queryClient.setQueryData<RoutineEndTimeEntry[]>(

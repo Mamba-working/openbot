@@ -205,7 +205,7 @@ export function ConversationComposer() {
     channel,
     providerSilentMinutes,
     silentTurn,
-    retrySilentTurn,
+    retryTurn,
     providerOffline,
     agentProviderName,
     sideThreadOpen,
@@ -860,7 +860,7 @@ export function ConversationComposer() {
                               type="button"
                               loading={retryingTurn()}
                               loadingLabel={t("common.retry")}
-                              onClick={() => void retrySilentTurn(turnId())}
+                              onClick={() => void retryTurn(turnId())}
                             >
                               {t("common.retry")}
                             </Button>

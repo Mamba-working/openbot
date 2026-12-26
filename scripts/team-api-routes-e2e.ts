@@ -23752,14 +23752,10 @@ try {
       active: routine.id !== "routine-hook",
       failureHold: routine.id === "routine-hook" ? paused : slowed,
     }));
-    const compatibility = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V10 });
-    const older = await call("GET", TEAM_API_ROUTES.compatibility, { protocol: TEAM_PROTOCOL_V9 });
-    const advertised = (response: { body: Json }) => list(field(response.body, "capabilities"));
-    check(
+    await checkAdvertised(
       "the host advertises work-recovery-v1 to a protocol 10 peer and not to a protocol 9 peer",
-      advertised(compatibility).includes(WORK_RECOVERY_CAPABILITY) &&
-        !advertised(older).includes(WORK_RECOVERY_CAPABILITY),
-      [summary(compatibility), summary(older)],
+      WORK_RECOVERY_CAPABILITY,
+      10,
     );
     const json = { agentId: "agent-ada" };
     const unsupported = await call("POST", ROUTINE_FAILURE_HOLDS_ROUTES.list, { token: bobToken, json });
@@ -27088,34 +27084,21 @@ try {
       reason: "sign-in" as const,
     };
     const isPausedRoutine = (event: DynamicRecord) => event.type === "routine-paused";
-    const emitPausedRoutine = () => {
-      for (const listener of agentEventListeners) listener(pausedRoutine);
-    };
-    const withCapability = await openEventSocket([WORK_RECOVERY_CAPABILITY]);
-    const withoutCapability = await openEventSocket(null);
-    let pauseArrived = false;
-    for (let attempt = 0; attempt < 20 && !pauseArrived; attempt += 1) {
-      emitPausedRoutine();
-      pauseArrived = await withCapability.arrived(isPausedRoutine, 250);
-    }
-    emitPausedRoutine();
-    for (const listener of agentEventListeners)
-      listener({ type: "conversation-invalidated", agentId: "agent-ada", revision: 91_003 });
-    const barrier = await withoutCapability.arrived(
-      (event) => event.type === "conversation-invalidated" && event.revision === 91_003,
-      5_000,
+    const { arrived, barrier, withCapability, withoutCapability } = await eventReach(
+      [WORK_RECOVERY_CAPABILITY],
+      [pausedRoutine],
+      isPausedRoutine,
+      91_003,
     );
-    withCapability.socket.close();
-    withoutCapability.socket.close();
     check(
       "a routine that OpenBot paused reaches a client with work-recovery-v1, and no older client",
-      pauseArrived &&
-        withCapability.events.filter(isPausedRoutine).every((event) => isDeepStrictEqual(event, pausedRoutine)) &&
+      arrived &&
+        withCapability.filter(isPausedRoutine).every((event) => isDeepStrictEqual(event, pausedRoutine)) &&
         barrier &&
-        !withoutCapability.events.some(isPausedRoutine),
+        !withoutCapability.some(isPausedRoutine),
       {
-        with: withCapability.events.filter(isPausedRoutine),
-        without: withoutCapability.events.map((event) => event.type),
+        with: withCapability.filter(isPausedRoutine),
+        without: withoutCapability.map((event) => event.type),
       },
     );
     check(

@@ -50,7 +50,11 @@ function isFresh(record: FirstMorningRecord): boolean {
 
 function readRecord(): FirstMorningRecord | undefined {
   const saved = readSaved(STORAGE_KEY, recordSchema);
-  if (!saved || !isFresh(saved)) return undefined;
+  if (!saved) return undefined;
+  if (!isFresh(saved)) {
+    writeSaved(STORAGE_KEY, undefined);
+    return undefined;
+  }
   if ("routineId" in saved) return saved;
   return firstMorningGroup(saved.accountId) ? saved : undefined;
 }

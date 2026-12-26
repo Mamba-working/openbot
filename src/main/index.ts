@@ -2754,7 +2754,7 @@ function exitAfterFailedInstall(): void {
   }
   failedInstallExitStarted = true;
   if (restart === "app") {
-    relaunchApp(app, process.argv.slice(1));
+    relaunchApp(app, [...process.argv.slice(1), ...windowsGpuRelaunchArguments()]);
     exitAfterLogFlush();
     return;
   }

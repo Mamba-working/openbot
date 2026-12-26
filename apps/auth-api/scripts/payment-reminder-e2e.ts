@@ -1,6 +1,5 @@
 import { createHmac } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
-import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { BILLING_METADATA } from "@openbot/contracts/billing";
@@ -12,6 +11,7 @@ import { mailAddressHasher } from "../src/server/mail-guard";
 import { DUE_REMINDERS_SQL, deliverPaymentReminders, PAYMENT_DUE_SQL } from "../src/server/payment-reminders";
 import { SIGNAL_ENTRY_CRON } from "../src/server/signal-entry-failover";
 import { createWorkerHandler } from "../src/server/worker-handler";
+import { createChecks, reportChecks } from "./e2e-checks";
 import { sqliteD1 } from "./sqlite-d1";
 
 const ROOT = resolve(import.meta.dirname, "../../..");
@@ -63,10 +63,7 @@ const mail = Schema.Struct({
 });
 type Mail = (typeof mail.Type)["message"];
 
-const checks: { name: string; passed: boolean; detail?: unknown }[] = [];
-function check(name: string, passed: boolean, detail?: unknown) {
-  checks.push({ name, passed, ...(detail === undefined ? {} : { detail }) });
-}
+const { checks, check } = createChecks();
 
 function migratedDatabase(): DatabaseSync {
   const database = new DatabaseSync(":memory:");
@@ -646,7 +643,7 @@ function queryPlans() {
   );
 }
 
-let passed = false;
+let failure: unknown;
 try {
   await eachProductGetsThreeEmails();
   await nothingAfterTheEnd();
@@ -662,11 +659,7 @@ try {
   await suppressedAddress();
   await workerSchedule();
   queryPlans();
-  passed = checks.every((item) => item.passed);
-} finally {
-  await mkdir(OUT, { recursive: true });
-  await writeFile(join(OUT, "report.json"), `${JSON.stringify({ passed, checks }, null, 2)}\n`);
+} catch (error) {
+  failure = error;
 }
-for (const item of checks) console.log(`${item.passed ? "ok  " : "FAIL"} ${item.name}`);
-console.log(`Report: ${join(OUT, "report.json")}`);
-if (!passed) process.exit(1);
+if (!(await reportChecks(OUT, checks, { failure }))) process.exit(1);

@@ -196,12 +196,13 @@ export function createFirstMorning(chat: FirstMorningChat) {
     }
   }
 
-  async function accept(): Promise<void> {
+  async function accept(shownPlan: FirstMorningPlan): Promise<void> {
     const saved = untrack(record);
     const source = untrack(port);
     if (saved?.stage !== "offered" || !source?.endTimes) return;
     const { accountId, serverId, agentId, group, startedAt, task } = saved;
-    const plan = firstMorningPlan(new Date(), localTimeZone());
+    const now = new Date();
+    const plan = Date.parse(shownPlan.firstRunAt) > now.getTime() ? shownPlan : firstMorningPlan(now, localTimeZone());
     const { created, endFailure } = await create(source, task, plan).catch((caught: unknown) => {
       trackFirstMorning("accepted", group, serverKind(), "failed");
       throw caught;
