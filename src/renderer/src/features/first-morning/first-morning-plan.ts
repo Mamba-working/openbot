@@ -2,7 +2,6 @@ import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { AGENT_WELCOME_ITEM_TYPE, type RoutineSchedule } from "@openbot/contracts/ipc";
 import { nextRoutineOccurrence } from "@openbot/team-client/routine-schedule";
 import type { AgentMessage } from "@openbot/ui/data";
-import { silentAgentAnswer } from "@openbot/ui/features/conversation/new-message-tally";
 
 export type FirstMorningGroup = "treatment" | "control";
 
@@ -134,7 +133,7 @@ function usefulReply(message: AgentMessage): boolean {
   if (message.status || message.exchange) return false;
   if (message.itemType === "commentary" || message.itemType === AGENT_WELCOME_ITEM_TYPE) return false;
   const body = message.body.trim();
-  return body !== "" && !silentAgentAnswer(message) && !asksBack(body);
+  return body !== "" && !asksBack(body);
 }
 
 export interface FirstMorningTask {

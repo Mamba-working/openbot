@@ -385,6 +385,7 @@ interface ChatMessageListProps {
   online: boolean;
   appActive: boolean;
   activeTurnId: string | null;
+  outsideMainChat?: boolean;
   turnSummaries?: ReadonlyMap<string, TurnStepsSummary>;
   onOpenTurn?: (turnId: string) => void;
   onOpenNextTurn?: (agentId: string | undefined) => void;
@@ -2230,6 +2231,7 @@ export const ChatMessageList = memo(function ChatMessageList({
   onLoadOlder,
   muted,
   showStarter,
+  outsideMainChat = false,
   topInset,
   onRetryHistory,
   onLoadPrompt,
@@ -2937,7 +2939,8 @@ export const ChatMessageList = memo(function ChatMessageList({
   const showThinking = useThinkingDisplayPreference((state) => state.enabled);
   const silenceProvider = target.kind === "agent" ? agentsById.get(target.id)?.provider : undefined;
   const silenceTurnId = activity?.turnId ?? activeTurnId;
-  const hostSilentTurn = useSilentTurn(target.serverId, silenceTurnId);
+  const mainChatSilentTurn = useSilentTurn(target.serverId, silenceTurnId);
+  const hostSilentTurn = outsideMainChat ? undefined : mainChatSilentTurn;
   const silentTurn = online && silenceProvider !== undefined ? hostSilentTurn : null;
   const watchesProvider =
     hostSilentTurn === undefined &&

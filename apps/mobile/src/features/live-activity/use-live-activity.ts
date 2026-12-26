@@ -931,6 +931,8 @@ export function useLiveActivity({
       disposed.current = true;
       if (timer.current) clearTimeout(timer.current);
       timer.current = null;
+      sync.current?.dispose();
+      sync.current = null;
       resetLiveActivityActions();
       registered.current = null;
       hostRegistered.current = null;

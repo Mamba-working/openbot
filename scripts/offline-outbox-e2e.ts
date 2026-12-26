@@ -5,6 +5,7 @@ import { pathToFileURL } from "node:url";
 import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { createOpenBotLogger } from "@openbot/logging";
 import { plugin } from "bun";
+import { waitFor } from "./wait-for";
 
 const NAME = "offline-outbox-e2e";
 const ROOT = resolve(import.meta.dirname, "..");
@@ -22,7 +23,6 @@ const SERVER_ID = "server-e2e";
 const ACCOUNT_ID = "account-e2e";
 const TARGET = { agentId: "agent-e2e", serverId: SERVER_ID };
 const HOUR_MS = 60 * 60 * 1_000;
-const STEP_LIMIT_MS = 10_000;
 
 plugin({
   name: `${NAME}-module-paths`,
@@ -297,14 +297,6 @@ class Client {
 
 const savedCount = () => [...saved.keys()].filter((key) => key.startsWith(SAVED_PREFIX)).length;
 
-async function until(description: string, ready: () => boolean): Promise<void> {
-  const deadline = performance.now() + STEP_LIMIT_MS;
-  while (!ready()) {
-    assert.ok(performance.now() < deadline, `Timed out: ${description}`);
-    await Bun.sleep(5);
-  }
-}
-
 const cases: { name: string; run: () => Promise<void> }[] = [
   {
     name: "Messages written offline survive a restart and arrive once, in order",
@@ -317,7 +309,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       assert.deepEqual(client.states(), ["one:held", "two:held", "three:held"]);
       assert.equal(client.store.heldCount(SERVER_ID), 3);
       client.setOnline(true);
-      await until("three messages arrive", () => client.states().every((state) => state.endsWith(":sent")));
+      await waitFor("three messages arrive", () => client.states().every((state) => state.endsWith(":sent")));
       assert.deepEqual(client.host.messages, ["one", "two", "three"]);
       assert.equal(savedCount(), 0);
       client = client.restart();
@@ -334,10 +326,10 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       client.setOnline(true);
       client.write("one");
       client.write("two");
-      await until("the first message waits", () => client.states()[0] === "one:held");
+      await waitFor("the first message waits", () => client.states()[0] === "one:held");
       client = client.restart();
       client.setOnline(true);
-      await until("both messages arrive", () => client.states().every((state) => state.endsWith(":sent")));
+      await waitFor("both messages arrive", () => client.states().every((state) => state.endsWith(":sent")));
       assert.equal(client.host.attempts, 3);
       assert.deepEqual(client.host.messages, ["one", "two"]);
     },
@@ -348,13 +340,15 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       let client = new Client(new Host(false));
       client.write("before");
       client.setOnline(true);
-      await until("a first attempt is sent", () => client.host.messages.length === 1);
+      await waitFor("a first attempt is sent", () => client.host.messages.length === 1);
       client.host.loseNextReply = true;
       client.write("lost");
-      await until("the lost message stops", () => client.states().some((state) => /^lost:(held|failed)$/u.test(state)));
+      await waitFor("the lost message stops", () =>
+        client.states().some((state) => /^lost:(held|failed)$/u.test(state)),
+      );
       client = client.restart();
       client.setOnline(true);
-      await until("the question shows", () => client.states().includes("lost:failed"));
+      await waitFor("the question shows", () => client.states().includes("lost:failed"));
       client.store.retry(TARGET, client.id("lost"));
       assert.deepEqual(client.states(), ["lost:failed"]);
       assert.deepEqual(client.host.messages, ["before", "lost"]);
@@ -378,7 +372,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
         assert.deepEqual(client.states(), ["one:held"]);
         client.setOnline(true);
         const settled = dropsRepeats ? "one:sent" : "one:failed";
-        await until("the message settles", () => client.states().includes(settled));
+        await waitFor("the message settles", () => client.states().includes(settled));
         assert.equal(client.host.attempts, dropsRepeats ? 2 : 1);
         assert.deepEqual(client.host.messages, ["one"]);
       }
@@ -391,7 +385,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       for (const text of ["keep", "cancel"]) client.write(text);
       client.store.remove(TARGET, client.id("cancel"));
       client.setOnline(true);
-      await until("one message arrives", () => client.states().includes("keep:sent"));
+      await waitFor("one message arrives", () => client.states().includes("keep:sent"));
       client.setOnline(false);
       for (const text of ["draft one", "draft two"]) client.write(text);
       assert.deepEqual(
@@ -479,7 +473,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       client.setOnline(true);
       client.write("tried");
       client.write("new");
-      await until("the first message waits", () => client.states()[0] === "tried:held");
+      await waitFor("the first message waits", () => client.states()[0] === "tried:held");
       client = client.restart();
       assert.equal(client.store.heldCount(SERVER_ID), 2);
       assert.equal(client.store.movableCount(SERVER_ID), 1);
@@ -489,7 +483,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       );
       assert.equal(client.store.movableCount(SERVER_ID), 0);
       client.setOnline(true);
-      await until("the tried message settles", () => client.states().includes("tried:sent"));
+      await waitFor("the tried message settles", () => client.states().includes("tried:sent"));
       assert.deepEqual(client.host.messages, ["tried"]);
     },
   },
@@ -503,7 +497,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue: null }));
       assert.deepEqual(client.states(), ["waiting:held"]);
       client.setOnline(true);
-      await until("the other message arrives", () => client.states().includes("waiting:sent"));
+      await waitFor("the other message arrives", () => client.states().includes("waiting:sent"));
       assert.deepEqual(client.host.messages, ["waiting"]);
     },
   },
@@ -519,7 +513,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       assert.deepEqual(client.states(), ["old:expired", "new:held"]);
       assert.equal(client.host.attempts, 0);
       client.store.retry(TARGET, client.id("old"));
-      await until("both messages arrive", () => client.host.messages.length === 2);
+      await waitFor("both messages arrive", () => client.host.messages.length === 2);
       assert.deepEqual(client.host.messages, ["old", "new"]);
     },
   },
@@ -610,10 +604,10 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       written.connect(null);
       const restarted = createPendingSendStore("restore");
       connect(restarted, true);
-      await until("the first try fails", () => restarted.list(target)[0]?.state === "failed");
+      await waitFor("the first try fails", () => restarted.list(target)[0]?.state === "failed");
       assert.deepEqual(received, []);
       restarted.retry(target, restarted.list(target)[0]?.clientMessageId ?? "");
-      await until("both messages arrive", () => received.length === 2 && restarted.list(target).length === 0);
+      await waitFor("both messages arrive", () => received.length === 2 && restarted.list(target).length === 0);
       assert.deepEqual(received, ["Plan the launch", "Add a date"]);
       assert.deepEqual([...threads], [[threadId, "Plan the launch"]]);
       assert.notEqual(channelDraftId("channel-e2e"), threadId);
@@ -650,8 +644,8 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       assert.equal(client.store.holdsDraft("draft-removed"), false);
       host.online = true;
       client.connect();
-      await until("the message arrives", () => host.messages.length === 1);
-      await until("the attachment is free", () => !client.store.holdsDraft("draft-sent"));
+      await waitFor("the message arrives", () => host.messages.length === 1);
+      await waitFor("the attachment is free", () => !client.store.holdsDraft("draft-sent"));
     },
   },
   {
@@ -726,18 +720,18 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       await phone.cancel(cancelled.clientMessageId);
       clockShiftMs = 25 * HOUR_MS;
       phone.add(target, { text: "new", replyToMessageId: null, files: [] });
-      await until("the outbox is saved", () => file?.includes('"new"') === true);
+      await waitFor("the outbox is saved", () => file?.includes('"new"') === true);
       phone = await open();
       host.online = true;
       phone.setOnline(new Set([SERVER_ID]));
-      await until("the old message asks", () => states(phone).includes("old:expired"));
+      await waitFor("the old message asks", () => states(phone).includes("old:expired"));
       assert.deepEqual(states(phone), ["old:expired", "new:waiting"]);
       assert.equal(host.attempts, 0);
       phone.setOnline(new Set());
       phone.setOnline(new Set([SERVER_ID]));
       assert.equal(states(phone)[0], "old:expired");
       phone.retry(old.clientMessageId);
-      await until("both messages arrive", () => host.messages.length === 2);
+      await waitFor("both messages arrive", () => host.messages.length === 2);
       assert.deepEqual(host.messages, ["old", "new"]);
       assert.equal(host.attempts, 2);
     },

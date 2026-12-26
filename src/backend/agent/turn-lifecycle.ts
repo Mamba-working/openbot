@@ -8527,15 +8527,7 @@ function signInHasExpired(provider: AgentProviderId, failure: string | undefined
 }
 
 function signInFailureNotice(turnId: string, provider: AgentProviderId, failure: string): ConversationMessage {
-  return {
-    id: `${turnId}:sign-in-failure`,
-    author: "system",
-    source: "system",
-    status: "completed",
-    createdAt: new Date().toISOString(),
-    itemType: `${SIGN_IN_FAILURE_ITEM_TYPE_PREFIX}${provider}`,
-    text: failure,
-  };
+  return systemNotice(`${turnId}:sign-in-failure`, `${SIGN_IN_FAILURE_ITEM_TYPE_PREFIX}${provider}`, failure);
 }
 
 function turnFailureNotice(turnId: string, failure: string, provider: AgentProviderId): ConversationMessage {
