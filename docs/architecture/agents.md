@@ -1302,12 +1302,16 @@ names the agent whose flows changed.
   `linkedFailure` to the listed run: the agent, its name and the reason (`RoutineScheduler.listRuns`).
   It reads this from the saved steps, so there is no migration. The run history then shows the run as
   failed and names the agent. `list_routines` gives the result of the linked agents apart from the run
-  status, in `linkedAgents`. A skipped step is not a failure. A step that a person stopped ends as
-  cancelled (`stoppedByPerson`); after a restart the host does not know who stopped it, and the step
-  fails. The Team API sends `linkedFailure` in the admin run history to a client with
-  `routine-linked-failures-v1`, as it does for `quiet`. The released run list that other members use has
-  a frozen codec and does not carry it. The chat card of the run and the Schedule page
-  show the result of the routine's own agent.
+  status, in `linkedAgents`. A skipped step is not a failure: the run stays succeeded, and the host
+  adds `linkedSkip` with the first agent that did not start, its reason and the number of others.
+  The run history shows this as a line. A run whose first agent had nothing new and handed nothing
+  on has no line, because its skipped agents are normal. `list_routines` names each skipped agent in
+  `linkedAgents.notStarted`, also for such a run, but not when a linked agent failed. A step that a
+  person stopped ends as cancelled (`stoppedByPerson`); after a restart the host does not know who
+  stopped it, and the step fails. The Team API sends `linkedFailure` and `linkedSkip` in the admin
+  run history to a client with `routine-linked-failures-v1`, as it does for `quiet`. The released
+  run list that other members use has a frozen codec and does not carry it. The chat card of the run
+  and the Schedule page show the result of the routine's own agent.
 - Stop (`RoutineFlows.stopRun`) ends a run that has not ended. `RoutineScheduler.stopRun` first records
   the run as cancelled, so the end of its turn cannot change that, then cancels its queued delivery
   and interrupts its turn, also in the routine's side thread. A turn that cannot be stopped does not
@@ -3234,13 +3238,18 @@ the sidebar or Library cleanup fails after an agent is deleted, the tool logs it
 agent as deleted; the next start removes the places of agents that are gone. `scripts/agent-delete-tool-e2e.ts`
 checks these rules.
 On Windows, a program that uses the agent's folder keeps the folder from removal, for example the
-provider process that this agent shares with others. `AgentRemoval` then removes the agent and its
-record at once, and `LeftAgentFolders` saves the folder that is left in `agent-folder-removals/` in the
-user data folder (#40165). After each idle check of the providers, also after a restart,
+provider process that this agent shares with others. Windows can also refuse access to a file in the
+folder (`EPERM`, `EACCES`) or keep a folder from removal because it is not empty yet (`ENOTEMPTY`, #42014).
+In each of these cases `AgentRemoval` removes the agent and its record at once, and `LeftAgentFolders`
+saves the folder that is left in `agent-folder-removals/` in the user data folder (#40165). After each idle check of the providers, also after a restart,
 `AgentService` tries to remove these folders again. It waits while work uses a provider process that
-can hold the folder. When a different program holds the folder, it shows one `agent_folder_held` error and
-goes on. It never removes the folder of an agent that is in the list again. The `delete_agent` result
-marks such an agent with `folderLeft: true`.
+can hold the folder. When a different program holds the folder, or Windows still refuses access, it shows
+one `agent_folder_held` error with the text for that cause and goes on. It never removes the folder of an
+agent that is in the list again. The `delete_agent` result marks such an agent with `folderLeft: true`.
+`AgentStore` tries a held folder 11 times in about 8 seconds, each time as a whole. It does not use the
+retries of `rm`, because they multiply at each folder level: one locked file took 100 seconds, and 18
+minutes one folder deeper. A later removal holds the lock for new agents only during a try, and a new idle
+check skips the folders while an earlier check still tries them.
 An agent delete also deletes the provider history of the agent's chats (#35373). Before it removes
 any record, `AgentRemoval` lists the provider sessions of every thread of the agent (main chat, tasks,
 execution and channel-context threads, `ProviderSessions.agentOwnedProviderSessions`). It deletes them

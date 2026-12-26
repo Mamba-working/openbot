@@ -291,7 +291,13 @@ import { PARTIAL_LIST_RECHECK_MS } from "./acp-flavor";
 import type { AgentFolderGrants } from "./agent/agent-folders-tool";
 import { AgentMemories } from "./agent/agent-memories";
 import { refreshRenamedAgentPreviews } from "./agent/agent-previews";
-import { AgentRemoval, AgentRemovalFailed, type DeletedChat, type ProviderHistoryChoice } from "./agent/agent-removal";
+import {
+  AgentRemoval,
+  AgentRemovalFailed,
+  type DeletedChat,
+  isFolderAccessRefused,
+  type ProviderHistoryChoice,
+} from "./agent/agent-removal";
 import { AgentSettingsRefused } from "./agent/agent-settings-refused";
 import { automaticApiReference } from "./agent/api-reference";
 import type { ApprovalAutomationPolicy } from "./agent/approval-automation";
@@ -937,6 +943,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   readonly #usageReports = new Map<string, HostAnalytics>();
   readonly #messageReads = Semaphore.makeUnsafe(1);
   readonly #serverRecapReads = Semaphore.makeUnsafe(1);
+  readonly #leftFolderCheck = Semaphore.makeUnsafe(1);
   readonly #backfillProviderHistory = coalescedPasses(() =>
     this.#boot.backfillProviderHistory().pipe(
       Effect.catchCause((cause) => (Cause.hasInterruptsOnly(cause) ? Effect.interrupt : Effect.void)),
@@ -1875,7 +1882,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         isProviderAssigned: (provider) => this.#store.list().some((agent) => this.#usesProvider(agent, provider)),
         isProviderAssignedToListedAgent: (provider) =>
           withoutWorkflowBuilder(this.#store.list()).some((agent) => this.#usesProvider(agent, provider)),
-        afterIdleCheck: () => this.#removeLeftFolders(),
+        afterIdleCheck: () => this.#leftFolderCheck.withPermitsIfAvailable(1)(this.#removeLeftFolders()),
         captureConfigRevision: () => this.#endpoints.committedRevision(),
         endpointsPending: (harness) => this.#endpoints.pending(harness),
         onModelsRelisted: (provider, configRevision) =>
@@ -3548,15 +3555,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         () => options.mcpAgentAccessReadable?.() ?? true,
       ),
       gmailAccounts: (agentId) =>
-        this.#mcp.accountTokens(
-          GMAIL_MCP_URL,
-          (id) => agentId === undefined || (this.#mcpAgentAccess?.(id, agentId) ?? true),
-        ),
+        this.#mcp.accountTokens(GMAIL_MCP_URL, (id) => this.#mcpAgentAccess?.(id, agentId) ?? true),
       outlookAccounts: (agentId) =>
-        this.#mcp.accountTokens(
-          OUTLOOK_MAIL_MCP_URL,
-          (id) => agentId === undefined || (this.#mcpAgentAccess?.(id, agentId) ?? true),
-        ),
+        this.#mcp.accountTokens(OUTLOOK_MAIL_MCP_URL, (id) => this.#mcpAgentAccess?.(id, agentId) ?? true),
       marketplaceAppServer: options.marketplaceAppServer,
       listedMarketplaceApps: options.listedMarketplaceApps,
       loadMarketplaceApps: options.loadMarketplaceApps,
@@ -8773,7 +8774,14 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     if (Result.isSuccess(second)) return;
     yield* this.#store.leftFolders.save({ ...folder, noticeShown: true });
     logger.warn("Could not remove the folder of a deleted agent.", toLogValue(second.failure.cause));
-    this.#emitError("agent_folder_held", new Error(sourceText("error.agent.deletedFolderHeld")));
+    this.#emitError(
+      "agent_folder_held",
+      new Error(
+        sourceText(
+          isFolderAccessRefused(second.failure) ? "error.agent.deletedFolderRefused" : "error.agent.deletedFolderHeld",
+        ),
+      ),
+    );
   });
 
   deleteChannel(channelId: string): Effect.Effect<void, AgentLifecycleFailed> {

@@ -15,6 +15,7 @@ import type {
   Routine,
   RoutineConversationEventAction,
   RoutineFailureHold,
+  RoutineLinkedFailure,
   RoutineMissedRuns,
   RoutineRun,
   RoutineRunConversationEventStatus,
@@ -39,7 +40,7 @@ import { routineFixAction, routinePausedText } from "@openbot/team-client/routin
 import { collapseMissedOccurrences, RoutineInputError } from "@openbot/team-client/routine-schedule";
 import { type CauseCode, classifyFailure } from "@openbot/telemetry";
 import { Effect, Schema, Semaphore } from "effect";
-import { AgentRoutineStore } from "../agent-routine-store";
+import { AgentRoutineStore, type LinkedRoutineStep } from "../agent-routine-store";
 import type { AgentStore } from "../agent-store";
 import type { ShownTaskReport } from "../agent-tasks/agent-tasks";
 import { type AgentWaits, type EndedRunTarget, waitReminderKey } from "../agent-waits/agent-waits";
@@ -179,7 +180,7 @@ const LONGEST_DUE_RETRY_MS = 15 * 60_000;
 const ENDED_RUN_ANSWER_CHARACTERS = 4_000;
 const ENDED_RUN_ANSWER_MARKER = "\n[... omitted; find the full answer with openbot.history_search ...]\n";
 const ENDED_RUNS_READ = 20;
-const LINKED_STATUS_ORDER = ["failed", "running", "cancelled", "succeeded"] as const;
+const LINKED_STATUS_ORDER = ["failed", "running", "cancelled", "succeeded", "skipped"] as const;
 const ENDED_RUN_STATUSES: ReadonlySet<RoutineRun["status"]> = new Set([
   "succeeded",
   "failed",
@@ -1180,17 +1181,22 @@ export class RoutineScheduler implements RoutineDueSource {
     const runs = this.#routines.listRuns(input.agentId, input.routineId, input.limit, withSkipped);
     const linked = this.#routines.linkedSteps(runs);
     return runs.map((run) => {
-      const failed = linked.get(run.id)?.find((step) => step.status === "failed");
-      if (!failed) return run;
-      return {
-        ...run,
-        linkedFailure: {
-          agentId: failed.agentId,
-          agentName: this.#agentName(failed.agentId),
-          error: failed.error?.slice(0, ROUTINE_FLOW_STEP_TEXT_LIMIT) ?? null,
-        },
-      };
+      const steps = linked.get(run.id) ?? [];
+      const failed = steps.find((step) => step.status === "failed");
+      if (failed) return { ...run, linkedFailure: this.#linkedAgent(failed) };
+      const [skipped, ...more] = steps.filter((step) => step.status === "skipped");
+      const nothingToHandOn = run.quiet === true && steps.every((step) => step.status === "skipped");
+      if (!skipped || nothingToHandOn) return run;
+      return { ...run, linkedSkip: { ...this.#linkedAgent(skipped), more: more.length } };
     });
+  }
+
+  #linkedAgent(step: LinkedRoutineStep): RoutineLinkedFailure {
+    return {
+      agentId: step.agentId,
+      agentName: this.#agentName(step.agentId),
+      error: step.error?.slice(0, ROUTINE_FLOW_STEP_TEXT_LIMIT) ?? null,
+    };
   }
 
   #agentName(agentId: string): string {
@@ -1201,19 +1207,20 @@ export class RoutineScheduler implements RoutineDueSource {
     const steps = this.#routines.linkedSteps([run]).get(run.id) ?? [];
     const status = LINKED_STATUS_ORDER.find((candidate) => steps.some((step) => step.status === candidate));
     if (!status) return {};
-    const failed = steps.filter((step) => step.status === "failed");
+    const withStatus = (wanted: string) =>
+      steps
+        .filter((step) => step.status === wanted)
+        .map((step) => ({
+          agentId: step.agentId,
+          name: this.#agentName(step.agentId),
+          ...(step.error ? { reason: redactText(step.error) } : {}),
+        }));
+    const failed = withStatus("failed");
+    const notStarted = withStatus("skipped");
     return {
       linkedAgents: {
         status,
-        ...(failed.length > 0
-          ? {
-              failed: failed.map((step) => ({
-                agentId: step.agentId,
-                name: this.#agentName(step.agentId),
-                ...(step.error ? { reason: redactText(step.error) } : {}),
-              })),
-            }
-          : {}),
+        ...(failed.length > 0 ? { failed } : notStarted.length > 0 ? { notStarted } : {}),
       },
     };
   }
