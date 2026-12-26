@@ -504,6 +504,11 @@ const valid: [string, (value: unknown) => unknown, unknown][] = [
     { ...updateStatus, installedAutomatically: true, automaticRefusal: "outside_rollout" } satisfies UpdateStatus,
   ],
   [
+    "update status during an automatic install",
+    decodeUpdateStatus,
+    { ...updateStatus, phase: "installing", installingAutomatically: true } satisfies UpdateStatus,
+  ],
+  [
     "default update preference",
     decodeUpdatePreference,
     {

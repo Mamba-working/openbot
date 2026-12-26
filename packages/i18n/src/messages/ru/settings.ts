@@ -133,7 +133,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Не усыплять",
   "settings.keepAwakeOffer.decline": "Нет, спасибо",
   "settings.keepAwakeOffer.accepted":
-    "Этот компьютер не будет засыпать, пока он подключён к питанию. Это можно изменить в разделе «Настройки» > «Общие».",
+    "Этот компьютер не будет засыпать, пока он подключён к питанию. Это можно изменить в разделе «Настройки» > «Работа приложения».",
   "settings.keepAwakeOnBattery.title": "И от батареи",
   "settings.keepAwakeOnBattery.description":
     "Не давать компьютеру засыпать и при работе от батареи. Батарея разряжается быстрее.",

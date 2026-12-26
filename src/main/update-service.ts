@@ -258,6 +258,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
   #stagedVersion: string | null = null;
   #requiredVersion: string | null = null;
   #automaticRefusal: AutomaticUpdateRefusal | null = null;
+  #installsUnattended = false;
   #offer: ReleaseOffer | null = null;
   readonly #firstOffered = new Map<string, number>();
 
@@ -379,6 +380,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
     if (this.#stagedVersion && status.phase === "up-to-date") status.stagedVersion = this.#stagedVersion;
     if (this.#requiredVersion) status.requiredVersion = this.#requiredVersion;
     if (this.#options.installedAutomatically) status.installedAutomatically = true;
+    if (this.#installsUnattended && status.phase === "installing") status.installingAutomatically = true;
     if (this.#automaticRefusal) status.automaticRefusal = this.#automaticRefusal;
     return status;
   }
@@ -879,6 +881,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
       this.#activeInstall = generation;
       this.#installStarted = true;
       this.#operation = "install";
+      this.#installsUnattended = silent;
       this.#setStatus({ phase: "installing", progress: 100, message: null, errorCode: null });
       const staged = yield* Effect.result(this.#stage());
       if (Result.isFailure(staged)) {

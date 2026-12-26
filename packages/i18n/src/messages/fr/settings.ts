@@ -137,7 +137,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Garder actif",
   "settings.keepAwakeOffer.decline": "Non, merci",
   "settings.keepAwakeOffer.accepted":
-    "Cet ordinateur reste actif lorsqu’il est branché. Vous pouvez modifier ce choix dans Réglages > Général.",
+    "Cet ordinateur reste actif lorsqu’il est branché. Vous pouvez modifier ce choix dans Réglages > Comportement de l’application.",
   "settings.keepAwakeOnBattery.title": "Aussi sur batterie",
   "settings.keepAwakeOnBattery.description":
     "Garder l’ordinateur éveillé aussi sur batterie. La batterie se décharge plus vite.",

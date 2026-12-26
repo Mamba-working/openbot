@@ -38,7 +38,11 @@ export function PendingSendBridge(): null {
         send: (send) =>
           send.channel
             ? deliverPendingChannelSend(
-                (command) => channelsPort().agent.channelCommand(command, send.target.serverId),
+                {
+                  channelCommand: (command) => channelsPort().agent.channelCommand(command, send.target.serverId),
+                  channelThreadCommand: async (command) =>
+                    channelsPort().agent.channelThreadCommand?.(command, send.target.serverId),
+                },
                 send,
               )
             : deliverHeldMessage(

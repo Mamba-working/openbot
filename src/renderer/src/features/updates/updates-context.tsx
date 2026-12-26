@@ -152,10 +152,7 @@ const Updates = createSimpleContext({
       );
 
       createEffect(
-        () => {
-          const { phase, scheduledRestart } = status();
-          return phase === "installing" && scheduledRestart?.requestedBy === null;
-        },
+        () => status().installingAutomatically === true,
         (installingAutomatically) => {
           if (!installingAutomatically) return;
           desktopAnalytics.track("update_action", {

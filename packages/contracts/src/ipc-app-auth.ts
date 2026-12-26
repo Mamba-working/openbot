@@ -76,6 +76,7 @@ export interface UpdateStatus {
   stagedVersion?: string;
   requiredVersion?: string;
   installedAutomatically?: boolean;
+  installingAutomatically?: boolean;
   automaticRefusal?: AutomaticUpdateRefusal;
 }
 

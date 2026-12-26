@@ -129,7 +129,7 @@ export const messages = {
     "只有這台電腦處於喚醒狀態時，你的手機和成員才能聯絡你的智慧體。顯示器仍可關閉。使用電池或合上蓋子時，電腦仍可能休眠。",
   "settings.keepAwakeOffer.accept": "保持喚醒",
   "settings.keepAwakeOffer.decline": "不用了",
-  "settings.keepAwakeOffer.accepted": "接通電源時，這台電腦會保持喚醒。你可以在「設定」>「通用」中更改。",
+  "settings.keepAwakeOffer.accepted": "接通電源時，這台電腦會保持喚醒。你可以在「設定」>「應用的行為」中更改。",
   "settings.keepAwakeOnBattery.title": "使用電池時也保持喚醒",
   "settings.keepAwakeOnBattery.description": "使用電池供電時也讓電腦保持喚醒。電池耗電會更快。",
   "settings.restoreWorkspace.title": "啟動時回到上次的工作區",

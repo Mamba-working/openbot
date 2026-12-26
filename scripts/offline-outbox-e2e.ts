@@ -11,6 +11,8 @@ const ROOT = resolve(import.meta.dirname, "..");
 const OUT = join(ROOT, ".openbot-build", NAME);
 const STORE = join(ROOT, "src/renderer/src/features/conversation/stores/pending-send-store.ts");
 const HELD_SENDS = join(ROOT, "src/renderer/src/features/conversation/pending-send-link.ts");
+const DRAFT_THREADS = join(ROOT, "src/renderer/src/features/channels/channel-draft-ids.ts");
+const FIRST_MORNING = join(ROOT, "src/renderer/src/features/first-morning/first-morning-store.ts");
 const MOBILE_SRC = join(ROOT, "apps/mobile/src");
 const MOBILE_STORE = join(MOBILE_SRC, "features/chat/model/outbox-store.ts");
 const MOBILE_OUTBOX = join(MOBILE_SRC, "features/chat/model/outbox.ts");
@@ -72,10 +74,15 @@ interface LinkView {
   send(send: OutgoingSend): Promise<SendResult>;
 }
 
+interface ChannelCommands {
+  channelCommand(command: { type: string; channelId: string; text: string }): Promise<void>;
+  channelThreadCommand(command: { type: string; threadId: string; channelId: string; title: string }): Promise<void>;
+}
+
 interface StoreView {
   add(
     target: typeof TARGET,
-    input: { draft: DraftView; text: string; retrySafe: boolean },
+    input: { draft: DraftView; text: string; retrySafe: boolean; channel?: boolean },
     delivery: { deliver(send: OutgoingSend): Promise<SendResult>; online(): boolean; onFailed(): void },
   ): void;
   list(target: typeof TARGET): readonly SendView[];
@@ -155,10 +162,24 @@ const { createPendingSendStore }: { createPendingSendStore(saving: "restore"): S
   pathToFileURL(STORE).href
 );
 const {
+  deliverPendingChannelSend,
   heldSendsMover,
-}: { heldSendsMover(controller: HeldSendsController, serverId: string): (() => void) | undefined } = await import(
-  pathToFileURL(HELD_SENDS).href
+}: {
+  deliverPendingChannelSend(commands: ChannelCommands, send: OutgoingSend): Promise<SendResult>;
+  heldSendsMover(controller: HeldSendsController, serverId: string): (() => void) | undefined;
+} = await import(pathToFileURL(HELD_SENDS).href);
+const { channelDraftId }: { channelDraftId(parentChannelId: string): string } = await import(
+  pathToFileURL(DRAFT_THREADS).href
 );
+const {
+  firstMorningRecord,
+  keepFirstMorningServers,
+  saveFirstMorning,
+}: {
+  firstMorningRecord(): { serverId: string } | undefined;
+  keepFirstMorningServers(accountId: string, serverIds: readonly string[]): void;
+  saveFirstMorning(record: Record<string, string>): void;
+} = await import(pathToFileURL(FIRST_MORNING).href);
 const { OutboxStore }: { OutboxStore: new (options: MobileStoreOptions) => MobileStoreView } = await import(
   pathToFileURL(MOBILE_STORE).href
 );
@@ -536,6 +557,71 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       client.setOnline(true);
       assert.deepEqual(client.states(), []);
       assert.equal(client.host.attempts, 0);
+    },
+  },
+  {
+    name: "The first message of a new channel thread makes the thread after an offline start and a restart",
+    run: async () => {
+      const threadId = channelDraftId("channel-e2e");
+      const target = { agentId: threadId, serverId: SERVER_ID };
+      const threads = new Map<string, string>();
+      const received: string[] = [];
+      let loseReply = true;
+      const commands: ChannelCommands = {
+        channelThreadCommand: async (command) => {
+          assert.equal(command.type, "create");
+          assert.equal(command.channelId, "channel-e2e");
+          if (!threads.has(command.threadId)) threads.set(command.threadId, command.title);
+          if (!loseReply) return;
+          loseReply = false;
+          throw new Error("The host refused the first try.");
+        },
+        channelCommand: async (command) => {
+          assert.ok(threads.has(command.channelId), "The thread does not exist.");
+          received.push(command.text);
+        },
+      };
+      const connect = (store: StoreView, online: boolean) =>
+        store.connect({
+          accountId: ACCOUNT_ID,
+          server: () => ({ online, repeatSafe: online ? true : null }),
+          send: (send) => deliverPendingChannelSend(commands, send),
+        });
+      const written = createPendingSendStore("restore");
+      connect(written, false);
+      for (const text of ["Plan the launch", "Add a date"])
+        written.add(
+          target,
+          { draft: { text, attachments: [], replyToMessageId: null }, text, retrySafe: true, channel: true },
+          { deliver: () => assert.fail("The closed window sent."), online: () => false, onFailed: () => undefined },
+        );
+      written.connect(null);
+      const restarted = createPendingSendStore("restore");
+      connect(restarted, true);
+      await until("the first try fails", () => restarted.list(target)[0]?.state === "failed");
+      assert.deepEqual(received, []);
+      restarted.retry(target, restarted.list(target)[0]?.clientMessageId ?? "");
+      await until("both messages arrive", () => received.length === 2 && restarted.list(target).length === 0);
+      assert.deepEqual(received, ["Plan the launch", "Add a date"]);
+      assert.deepEqual([...threads], [[threadId, "Plan the launch"]]);
+      assert.notEqual(channelDraftId("channel-e2e"), threadId);
+    },
+  },
+  {
+    name: "A server removed while the app was closed takes its first-morning task with it",
+    run: async () => {
+      const record = { accountId: ACCOUNT_ID, agentId: "agent-e2e", group: "treatment", stage: "waiting" };
+      const startedAt = new Date().toISOString();
+      saveFirstMorning({ ...record, startedAt, serverId: SERVER_ID });
+      keepFirstMorningServers(ACCOUNT_ID, [SERVER_ID]);
+      keepFirstMorningServers("other-account", []);
+      assert.equal(firstMorningRecord()?.serverId, SERVER_ID);
+      keepFirstMorningServers(ACCOUNT_ID, ["other-server"]);
+      assert.equal(firstMorningRecord(), undefined);
+      assert.equal(localStorage.getItem("openbot:first-morning"), null);
+      saveFirstMorning({ ...record, startedAt, serverId: "local" });
+      keepFirstMorningServers(ACCOUNT_ID, []);
+      assert.equal(firstMorningRecord()?.serverId, "local");
     },
   },
   {

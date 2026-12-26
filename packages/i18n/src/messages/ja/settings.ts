@@ -133,7 +133,8 @@ export const messages = {
     "スマートフォンやメンバーがエージェントを使えるのは、このコンピュータが起動している間だけです。画面はオフになることがあります。バッテリー使用時やふたを閉じたときは、スリープすることがあります。",
   "settings.keepAwakeOffer.accept": "スリープさせない",
   "settings.keepAwakeOffer.decline": "今はしない",
-  "settings.keepAwakeOffer.accepted": "電源接続中、このコンピュータはスリープしません。設定 > 一般 で変更できます。",
+  "settings.keepAwakeOffer.accepted":
+    "電源接続中、このコンピュータはスリープしません。設定 > アプリの動作 で変更できます。",
   "settings.keepAwakeOnBattery.title": "バッテリー駆動中も",
   "settings.keepAwakeOnBattery.description": "バッテリー駆動中もスリープさせません。バッテリーの消耗が早くなります。",
   "settings.restoreWorkspace.title": "起動時に前回のワークスペースを復元する",

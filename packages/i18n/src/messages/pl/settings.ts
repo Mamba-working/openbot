@@ -135,7 +135,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Nie usypiaj",
   "settings.keepAwakeOffer.decline": "Nie, dziękuję",
   "settings.keepAwakeOffer.accepted":
-    "Ten komputer nie uśpi się, gdy jest podłączony do zasilania. Możesz to zmienić w Ustawienia > Ogólne.",
+    "Ten komputer nie uśpi się, gdy jest podłączony do zasilania. Możesz to zmienić w Ustawienia > Działanie aplikacji.",
   "settings.keepAwakeOnBattery.title": "Także na baterii",
   "settings.keepAwakeOnBattery.description": "Nie usypiaj komputera także na baterii. Bateria rozładuje się szybciej.",
   "settings.restoreWorkspace.title": "Przywracaj ostatni obszar roboczy po uruchomieniu",

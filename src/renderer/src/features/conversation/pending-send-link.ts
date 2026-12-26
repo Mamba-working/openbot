@@ -5,8 +5,9 @@ import { TEAM_MESSAGE_CLIENT_ID_CAPABILITY } from "@openbot/contracts/team-proto
 import { currentText } from "@openbot/ui/text";
 import { createEffect } from "solid-js";
 import { isConnectionDrop } from "../../ui-errors";
+import { channelDraftParent, createDraftThreadOnHost } from "../channels/channel-draft-ids";
 import type { ChannelsPort } from "../channels/channels-port";
-import { forgetFirstRun } from "../first-morning/first-morning-store";
+import { forgetFirstRun, keepFirstMorningServers } from "../first-morning/first-morning-store";
 import { appendRestoredDraft, EMPTY_DRAFT } from "./composer-draft";
 import type { ConversationController } from "./conversation-controller-context";
 import { composerDraftKey, typedPromptAnswersRequest } from "./conversation-keys";
@@ -24,14 +25,17 @@ export function pendingSendAttachmentIds(send: PendingSend): string[] {
 }
 
 export async function deliverPendingChannelSend(
-  channelCommand: ChannelsPort["agent"]["channelCommand"],
+  { channelCommand, channelThreadCommand }: Pick<ChannelsPort["agent"], "channelCommand" | "channelThreadCommand">,
   send: PendingSend,
 ): Promise<SendMessageResult | { delivered: true }> {
   try {
+    const threadId = send.target.agentId;
+    const parentChannelId = channelDraftParent(threadId);
+    if (parentChannelId) await createDraftThreadOnHost(channelThreadCommand, { threadId, parentChannelId }, send.text);
     await channelCommand({
       type: "send",
       operationId: send.clientMessageId,
-      channelId: send.target.agentId,
+      channelId: threadId,
       text: send.text,
       recipientAgentId: leadingAddress(send.text).mentions[0]?.id ?? null,
       replyToMessageId: send.draft.replyToMessageId,
@@ -114,7 +118,10 @@ export function forgetRemovedServers(
         forgetFirstRun(id);
         settleTypedPromptAnswers((key) => typedPromptAnswersRequest(key)?.serverId === id);
       }
-    if (current?.keep) pendingSends.keepServers(current.accountId, current.keep);
+    if (current?.keep) {
+      pendingSends.keepServers(current.accountId, current.keep);
+      keepFirstMorningServers(current.accountId, current.keep);
+    }
     known = current ?? known;
   });
 }

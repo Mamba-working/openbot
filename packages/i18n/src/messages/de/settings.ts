@@ -136,7 +136,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Wach halten",
   "settings.keepAwakeOffer.decline": "Nein, danke",
   "settings.keepAwakeOffer.accepted":
-    "Dieser Computer bleibt wach, solange er am Strom ist. Du kannst das unter Einstellungen > Allgemein ändern.",
+    "Dieser Computer bleibt wach, solange er am Strom ist. Du kannst das unter Einstellungen > App-Verhalten ändern.",
   "settings.keepAwakeOnBattery.title": "Auch im Akkubetrieb",
   "settings.keepAwakeOnBattery.description":
     "Den Computer auch im Akkubetrieb wach halten. Der Akku entlädt sich schneller.",

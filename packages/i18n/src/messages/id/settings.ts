@@ -135,7 +135,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Cegah tidur",
   "settings.keepAwakeOffer.decline": "Tidak, terima kasih",
   "settings.keepAwakeOffer.accepted":
-    "Komputer ini tetap aktif saat terhubung ke listrik. Anda dapat mengubahnya di Pengaturan > Umum.",
+    "Komputer ini tetap aktif saat terhubung ke listrik. Anda dapat mengubahnya di Pengaturan > Perilaku aplikasi.",
   "settings.keepAwakeOnBattery.title": "Juga saat memakai baterai",
   "settings.keepAwakeOnBattery.description":
     "Cegah komputer tidur saat menggunakan baterai. Baterai akan lebih cepat habis.",

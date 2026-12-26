@@ -136,7 +136,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Mantener activo",
   "settings.keepAwakeOffer.decline": "No, gracias",
   "settings.keepAwakeOffer.accepted":
-    "Este ordenador permanece activo mientras está enchufado. Puedes cambiarlo en Ajustes > General.",
+    "Este ordenador permanece activo mientras está enchufado. Puedes cambiarlo en Ajustes > Comportamiento de la aplicación.",
   "settings.keepAwakeOnBattery.title": "También con batería",
   "settings.keepAwakeOnBattery.description":
     "Mantener el ordenador activo también con batería. La batería se agota antes.",

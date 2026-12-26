@@ -600,7 +600,7 @@ export function decodeAccountSessions(value: unknown): AccountSession[] {
 export function decodeUpdateStatus(value: unknown): UpdateStatus {
   const status = decodeRecord(value, "update status");
   const { phase, errorCode, managedByHost, scheduledRestart, idleRestart, stagedVersion, requiredVersion } = status;
-  const { installedAutomatically, automaticRefusal } = status;
+  const { installedAutomatically, installingAutomatically, automaticRefusal } = status;
   if (!isOneOf(UPDATE_PHASES, phase)) throw new Error("Invalid phase.");
   if (errorCode !== null && !isOneOf(["check_failed", "download_failed", "install_failed"] as const, errorCode)) {
     throw new Error("Invalid errorCode.");
@@ -610,6 +610,8 @@ export function decodeUpdateStatus(value: unknown): UpdateStatus {
   if (requiredVersion !== undefined && !isString(requiredVersion)) throw new Error("Invalid requiredVersion.");
   if (installedAutomatically !== undefined && !isBoolean(installedAutomatically))
     throw new Error("Invalid installedAutomatically.");
+  if (installingAutomatically !== undefined && !isBoolean(installingAutomatically))
+    throw new Error("Invalid installingAutomatically.");
   if (automaticRefusal !== undefined && !isOneOf(AUTOMATIC_UPDATE_REFUSALS, automaticRefusal))
     throw new Error("Invalid automaticRefusal.");
   return {
@@ -626,6 +628,7 @@ export function decodeUpdateStatus(value: unknown): UpdateStatus {
     ...(stagedVersion === undefined ? {} : { stagedVersion }),
     ...(requiredVersion === undefined ? {} : { requiredVersion }),
     ...(installedAutomatically === undefined ? {} : { installedAutomatically }),
+    ...(installingAutomatically === undefined ? {} : { installingAutomatically }),
     ...(automaticRefusal === undefined ? {} : { automaticRefusal }),
   };
 }

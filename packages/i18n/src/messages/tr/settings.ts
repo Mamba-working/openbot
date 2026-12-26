@@ -134,7 +134,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Uyanık tut",
   "settings.keepAwakeOffer.decline": "Hayır, teşekkürler",
   "settings.keepAwakeOffer.accepted":
-    "Bu bilgisayar prize takılıyken uyanık kalır. Bunu Ayarlar > Genel bölümünden değiştirebilirsiniz.",
+    "Bu bilgisayar prize takılıyken uyanık kalır. Bunu Ayarlar > Uygulamanın çalışma biçimi bölümünden değiştirebilirsiniz.",
   "settings.keepAwakeOnBattery.title": "Pildeyken de",
   "settings.keepAwakeOnBattery.description": "Bilgisayarı pildeyken de uyanık tut. Pil daha hızlı biter.",
   "settings.restoreWorkspace.title": "Açılışta son çalışma alanını geri yükle",

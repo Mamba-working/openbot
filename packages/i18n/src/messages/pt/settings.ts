@@ -136,7 +136,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Manter ativo",
   "settings.keepAwakeOffer.decline": "Não, obrigado",
   "settings.keepAwakeOffer.accepted":
-    "Este computador fica ativo enquanto está na tomada. Você pode mudar isso em Configurações > Geral.",
+    "Este computador fica ativo enquanto está na tomada. Você pode mudar isso em Configurações > Como o app se comporta.",
   "settings.keepAwakeOnBattery.title": "Também na bateria",
   "settings.keepAwakeOnBattery.description":
     "Mantenha o computador acordado também na bateria. A bateria descarrega mais rápido.",

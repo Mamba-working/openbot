@@ -71,12 +71,14 @@ export function createOpenRequests(input: OpenRequestsInput) {
       const agent = agents.get(request.agentId);
       if (!agent) return undefined;
       const threadId = request.threadId ?? null;
+      const place = placeOf({ agentId: request.agentId, threadId });
       return {
         id: openRequestId(kind, request.agentId, request.requestId),
         agent,
         requestId: request.requestId,
         threadId,
-        place: placeOf({ agentId: request.agentId, threadId })?.title ?? null,
+        conversationId: place?.target.kind === "channel" ? place.target.channelId : request.agentId,
+        place: place?.title ?? null,
         detail,
         askedAt: null,
         answerable: kind !== "takeover" && input.canAnswer(request.agentId),
@@ -122,7 +124,7 @@ export function createOpenAnswerDrafts(
   return (request) => {
     const promptKey = promptRequestKey(request.turnId, request.requestId);
     if (promptKey === null) return { value: undefined, keep: () => {} };
-    const key = typedPromptAnswersKey(serverId() ?? "local", request.agent.id, promptKey);
+    const key = typedPromptAnswersKey(serverId() ?? "local", request.conversationId, promptKey);
     return {
       value: answers.typedPromptAnswers[key],
       keep: (typed) => answers.keepTypedPromptAnswers(key, typed),

@@ -8,6 +8,7 @@ interface SidebarOpenRequestBase {
   agent: AgentProfile;
   requestId: string | number;
   threadId: string | null;
+  conversationId: string;
   place: string | null;
   detail: string | null;
   askedAt: string | null;

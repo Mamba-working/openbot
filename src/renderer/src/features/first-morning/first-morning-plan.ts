@@ -131,7 +131,7 @@ function asksBack(text: string): boolean {
 
 function usefulReply(message: AgentMessage): boolean {
   if (message.author !== "agent" || (message.kind ?? "text") !== "text" || message.streaming) return false;
-  if (message.status) return false;
+  if (message.status || message.exchange) return false;
   if (message.itemType === "commentary" || message.itemType === AGENT_WELCOME_ITEM_TYPE) return false;
   const body = message.body.trim();
   return body !== "" && !silentAgentAnswer(message) && !asksBack(body);

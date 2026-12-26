@@ -131,7 +131,7 @@ export const messages = defineMessages("settings", {
   "settings.keepAwakeOffer.accept": "Keep awake",
   "settings.keepAwakeOffer.decline": "No, thanks",
   "settings.keepAwakeOffer.accepted":
-    "This computer stays awake while it is plugged in. You can change this in Settings > General.",
+    "This computer stays awake while it is plugged in. You can change this in Settings > App behavior.",
   "settings.keepAwakeOnBattery.title": "Also on battery",
   "settings.keepAwakeOnBattery.description":
     "Keep the computer awake on battery power too. The battery runs down faster.",

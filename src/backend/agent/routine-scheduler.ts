@@ -1736,13 +1736,10 @@ export class RoutineScheduler implements RoutineDueSource {
         holdUntil: null,
         pausedAt: createdAt,
       });
-      const id = `routine-paused:${routineId}:${createdAt}`;
-      const message: ConversationMessage = {
-        id,
-        turnId: id,
-        author: "assistant",
-        source: "assistant",
-        status: "completed",
+      return this.#showNotice(threadId, snapshot, {
+        agentId,
+        routineId,
+        id: `routine-paused:${routineId}:${createdAt}`,
         createdAt,
         itemType: routinePausedItemType({
           action: routineFixAction(streak.kind),
@@ -1750,22 +1747,46 @@ export class RoutineScheduler implements RoutineDueSource {
           routineId,
         }),
         text: this.#noticeText(routine, (t) => routinePausedText(t, routine.name, streak.kind)),
-      };
-      snapshot.messages.push(message);
-      sortConversationMessages(snapshot.messages);
-      snapshot.revision = this.#store.database.appendConversationMessage({
-        agentId,
-        threadId,
-        activeTurnId: snapshot.activeTurnId,
-        message,
         eventType: "routine.paused-notice",
-        detail: { routineId, messageId: id },
       });
-      return {
-        result: { agentId, threadId, turnId: id, messageId: id, text: message.text, createdAt },
-        snapshot,
-      };
     });
+  }
+
+  #showNotice(
+    threadId: string,
+    snapshot: ConversationSnapshot,
+    notice: {
+      agentId: string;
+      routineId: string;
+      id: string;
+      createdAt: string;
+      text: string;
+      itemType?: string;
+      eventType: string;
+    },
+  ): { result: ShownTaskReport; snapshot: ConversationSnapshot } {
+    const { agentId, routineId, id, createdAt, text, itemType, eventType } = notice;
+    const message: ConversationMessage = {
+      id,
+      turnId: id,
+      author: "assistant",
+      source: "assistant",
+      status: "completed",
+      createdAt,
+      ...(itemType === undefined ? {} : { itemType }),
+      text,
+    };
+    snapshot.messages.push(message);
+    sortConversationMessages(snapshot.messages);
+    snapshot.revision = this.#store.database.appendConversationMessage({
+      agentId,
+      threadId,
+      activeTurnId: snapshot.activeTurnId,
+      message,
+      eventType,
+      detail: { routineId, messageId: id },
+    });
+    return { result: { agentId, threadId, turnId: id, messageId: id, text, createdAt }, snapshot };
   }
 
   #shownName(name: string): string {
@@ -2081,35 +2102,18 @@ export class RoutineScheduler implements RoutineDueSource {
   });
 
   #endAtCutoff(agentId: string, routineId: string, now: Date): ShownTaskReport | null {
-    const database = this.#store.database;
     return this.#conversation.withConversationTransaction(agentId, ({ threadId, snapshot }) => {
       const routine = this.#routines.endRoutine(agentId, routineId, "cutoff", now);
       if (!routine) return { result: null, snapshot };
       const createdAt = routine.ended?.at ?? now.toISOString();
-      const id = `routine-end:${routine.id}:${createdAt}`;
-      const message: ConversationMessage = {
-        id,
-        turnId: id,
-        author: "assistant",
-        source: "assistant",
-        status: "completed",
+      return this.#showNotice(threadId, snapshot, {
+        agentId,
+        routineId: routine.id,
+        id: `routine-end:${routine.id}:${createdAt}`,
         createdAt,
         text: this.#cutoffNotice(routine),
-      };
-      snapshot.messages.push(message);
-      sortConversationMessages(snapshot.messages);
-      snapshot.revision = database.appendConversationMessage({
-        agentId,
-        threadId,
-        activeTurnId: snapshot.activeTurnId,
-        message,
         eventType: "routine.end-notice",
-        detail: { routineId: routine.id, messageId: id },
       });
-      return {
-        result: { agentId, threadId, turnId: id, messageId: id, text: message.text, createdAt },
-        snapshot,
-      };
     });
   }
 

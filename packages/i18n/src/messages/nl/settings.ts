@@ -136,7 +136,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Wakker houden",
   "settings.keepAwakeOffer.decline": "Nee, bedankt",
   "settings.keepAwakeOffer.accepted":
-    "Deze computer blijft wakker als hij aan de stroom hangt. Je kunt dit wijzigen in Instellingen > Algemeen.",
+    "Deze computer blijft wakker als hij aan de stroom hangt. Je kunt dit wijzigen in Instellingen > Gedrag van de app.",
   "settings.keepAwakeOnBattery.title": "Ook op batterij",
   "settings.keepAwakeOnBattery.description":
     "Houd de computer ook op batterijstroom wakker. De batterij loopt dan sneller leeg.",

@@ -84,6 +84,7 @@ interface ScenarioResult {
   events: string[];
   preparation: UpdateInstallPreparation | null;
   recordsAtShutdown: { handover: HandoverRecord | null; install: InstallRecord | null } | null;
+  reportedAutomatic: boolean;
 }
 
 const HandoverRecord = Schema.Struct({ fromVersion: Schema.String, startedAt: Schema.Number });
@@ -109,7 +110,12 @@ async function readInstallRecord(path: string): Promise<InstallRecord | null> {
     : Option.getOrNull(Schema.decodeUnknownOption(Schema.fromJsonString(InstallRecord))(text));
 }
 
-async function runScenario(name: string, platform: NodeJS.Platform, staged: boolean): Promise<ScenarioResult> {
+async function runScenario(
+  name: string,
+  platform: NodeJS.Platform,
+  staged: boolean,
+  silent = false,
+): Promise<ScenarioResult> {
   const events: string[] = [];
   const updater = new ProbeUpdater(events);
   const stage = Promise.withResolvers<void>();
@@ -155,7 +161,11 @@ async function runScenario(name: string, platform: NodeJS.Platform, staged: bool
   await Effect.runPromise(service.checkForUpdates());
   assert.equal(service.getStatus().phase, "ready", `${name}: the update is downloaded`);
 
-  const install = Effect.runPromise(service.installUpdate());
+  let reportedAutomatic = false;
+  service.on("status", (status: UpdateStatus) => {
+    if (status.phase === "installing") reportedAutomatic = status.installingAutomatically === true;
+  });
+  const install = Effect.runPromise(service.installUpdate({ silent }));
   if (staged) {
     await stageStarted.promise;
     assert.equal(preparation, null, `${name}: the shutdown waits for the stage`);
@@ -165,7 +175,7 @@ async function runScenario(name: string, platform: NodeJS.Platform, staged: bool
   await install;
   await Effect.runPromise(service.stop());
   await rm(recordDirectory, { recursive: true, force: true });
-  return { name, platform, events, preparation, recordsAtShutdown };
+  return { name, platform, events, preparation, recordsAtShutdown, reportedAutomatic };
 }
 
 interface MissingDownloadResult {
@@ -470,6 +480,13 @@ results.push(await runRejectedUpdate("install"), await runRejectedUpdate("stage"
   assert.deepEqual(result.events, ["beforeInstall staged=false", "quitAndInstall"]);
   assert.deepEqual(result.preparation, { staged: false });
   assert.deepEqual(result.recordsAtShutdown, { handover: null, install: null });
+  assert.equal(result.reportedAutomatic, false, "an install that the user starts is not reported as automatic");
+  results.push(result);
+}
+
+{
+  const result = await runScenario("an install that OpenBot starts is reported as automatic", "linux", false, true);
+  assert.equal(result.reportedAutomatic, true);
   results.push(result);
 }
 

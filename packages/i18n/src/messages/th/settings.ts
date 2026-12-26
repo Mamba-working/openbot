@@ -128,7 +128,7 @@ export const messages = {
     "โทรศัพท์ของคุณและสมาชิกจะเข้าถึงเอเจนต์ได้เฉพาะเมื่อคอมพิวเตอร์นี้ทำงานอยู่ หน้าจอยังคงปิดได้ เมื่อใช้แบตเตอรี่หรือปิดฝา คอมพิวเตอร์ยังอาจเข้าสู่โหมดพักได้",
   "settings.keepAwakeOffer.accept": "ไม่ให้พัก",
   "settings.keepAwakeOffer.decline": "ไม่ ขอบคุณ",
-  "settings.keepAwakeOffer.accepted": "คอมพิวเตอร์นี้จะไม่เข้าสู่โหมดพักขณะเสียบไฟอยู่ คุณเปลี่ยนได้ใน การตั้งค่า > ทั่วไป",
+  "settings.keepAwakeOffer.accepted": "คอมพิวเตอร์นี้จะไม่เข้าสู่โหมดพักขณะเสียบไฟอยู่ คุณเปลี่ยนได้ใน การตั้งค่า > การทำงานของแอป",
   "settings.keepAwakeOnBattery.title": "ใช้กับแบตเตอรี่ด้วย",
   "settings.keepAwakeOnBattery.description": "ไม่ให้คอมพิวเตอร์เข้าสู่โหมดพักขณะใช้แบตเตอรี่ด้วย แบตเตอรี่จะหมดเร็วขึ้น",
   "settings.restoreWorkspace.title": "กู้คืนเวิร์กสเปซล่าสุดเมื่อเปิดแอป",

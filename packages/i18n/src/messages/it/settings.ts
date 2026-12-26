@@ -136,7 +136,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "Mantieni attivo",
   "settings.keepAwakeOffer.decline": "No, grazie",
   "settings.keepAwakeOffer.accepted":
-    "Questo computer resta attivo quando è collegato alla corrente. Puoi cambiarlo in Impostazioni > Generali.",
+    "Questo computer resta attivo quando è collegato alla corrente. Puoi cambiarlo in Impostazioni > Comportamento dell’app.",
   "settings.keepAwakeOnBattery.title": "Anche a batteria",
   "settings.keepAwakeOnBattery.description":
     "Mantieni il computer attivo anche a batteria. La batteria si scarica più in fretta.",

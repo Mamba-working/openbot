@@ -132,7 +132,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "절전 방지",
   "settings.keepAwakeOffer.decline": "괜찮아요",
   "settings.keepAwakeOffer.accepted":
-    "전원에 연결된 동안 이 컴퓨터는 절전 모드로 전환되지 않아요. 설정 > 일반에서 바꿀 수 있어요.",
+    "전원에 연결된 동안 이 컴퓨터는 절전 모드로 전환되지 않아요. 설정 > 앱 동작에서 바꿀 수 있어요.",
   "settings.keepAwakeOnBattery.title": "배터리 사용 중에도 적용",
   "settings.keepAwakeOnBattery.description":
     "배터리 전원일 때도 컴퓨터를 절전 모드로 전환하지 않아요. 배터리가 더 빨리 닳아요.",

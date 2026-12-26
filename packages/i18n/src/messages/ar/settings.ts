@@ -131,7 +131,7 @@ export const messages = {
   "settings.keepAwakeOffer.accept": "إبقاؤه مشغّلًا",
   "settings.keepAwakeOffer.decline": "لا، شكرًا",
   "settings.keepAwakeOffer.accepted":
-    "يبقى هذا الحاسوب في وضع التشغيل أثناء توصيله بالكهرباء. يمكنك تغيير ذلك في الإعدادات > عام.",
+    "يبقى هذا الحاسوب في وضع التشغيل أثناء توصيله بالكهرباء. يمكنك تغيير ذلك في الإعدادات > سلوك التطبيق.",
   "settings.keepAwakeOnBattery.title": "على البطارية أيضًا",
   "settings.keepAwakeOnBattery.description": "إبقاء الحاسوب في وضع التشغيل على البطارية أيضًا. تنفد البطارية أسرع.",
   "settings.restoreWorkspace.title": "استعادة آخر مساحة عمل عند التشغيل",

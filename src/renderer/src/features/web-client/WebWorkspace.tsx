@@ -969,7 +969,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
         send: (send) => {
           const { channels } = workspace.runtime;
           return send.channel && channels
-            ? deliverPendingChannelSend(channels.channelCommand, send)
+            ? deliverPendingChannelSend(channels, send)
             : workspace.send(
                 send.target.agentId,
                 send.text,
