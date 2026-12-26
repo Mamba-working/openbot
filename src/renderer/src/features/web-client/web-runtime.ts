@@ -657,6 +657,7 @@ export interface WebRuntimeEvents {
   hostState?(hostId: string, state: WebHostState): void;
   hostSessionRevoked?(): void;
   hostTaken?(hostId: string): void;
+  holdsDraft?(draftId: string): boolean;
   hostNotice?(hostId: string, event: WebHostNotice, agents: ClientAgentSummary[]): void;
   liveTicket?(sessionId: string, clientPublicKey: string): Promise<RemoteSessionTicket | null>;
   liveHosts?(bookmark: string | null): Promise<AccountLiveHostList | null>;
@@ -1027,7 +1028,7 @@ export function createWebWorkspaceRuntime(
       draftCleanupRetryHosts.delete(hostId);
       return;
     }
-    for (const id of [...ids]) {
+    for (const id of [...ids].filter((draftId) => !events.holdsDraft?.(draftId))) {
       if (lockedHostId !== hostId) {
         draftCleanupRetryHosts.add(hostId);
         return;

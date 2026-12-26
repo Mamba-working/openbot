@@ -137,6 +137,11 @@ function usefulReply(message: AgentMessage): boolean {
   return body !== "" && !silentAgentAnswer(message) && !asksBack(body);
 }
 
+export interface FirstMorningTask {
+  task: string;
+  title: string;
+}
+
 export interface FirstMorningTaskSource {
   messages: readonly AgentMessage[];
   setupTask?: string | undefined;
@@ -149,17 +154,30 @@ export function firstMorningTask({
   setupTask,
   ignored,
   isOwnSender,
-}: FirstMorningTaskSource): string | undefined {
-  const reply = messages.findLastIndex(usefulReply);
-  if (reply < 0) return undefined;
-  const asked = messages
-    .slice(0, reply)
-    .filter(
-      (message) =>
-        message.author === "you" && !message.routine && (!message.senderMember || isOwnSender(message.senderMember.id)),
-    )
-    .map((message) => message.body.trim());
-  if (!asked.length) return undefined;
-  if (setupTask && usableTask(setupTask) && asked.some((text) => text.startsWith(setupTask))) return setupTask;
-  return asked.find((text) => !ignored.includes(text) && usableTask(text));
+}: FirstMorningTaskSource): FirstMorningTask | undefined {
+  const asked: string[] = [];
+  let hasRequest = false;
+  for (const message of messages) {
+    if (usefulReply(message)) {
+      if (hasRequest) return exchangeTask(asked);
+      continue;
+    }
+    if (message.author !== "you" || message.routine) continue;
+    if (message.senderMember && !isOwnSender(message.senderMember.id)) continue;
+    const text = message.body.trim();
+    if (setupTask && usableTask(setupTask) && text.startsWith(setupTask)) {
+      asked.splice(0, asked.length, setupTask);
+      hasRequest = true;
+    } else if (text !== "" && !ignored.includes(text) && (hasRequest || wordCount(text) >= MIN_TASK_WORDS)) {
+      asked.push(text);
+      hasRequest = true;
+    }
+  }
+  return undefined;
+}
+
+function exchangeTask(asked: readonly string[]): FirstMorningTask | undefined {
+  const task = asked.join("\n\n");
+  if (task.length > MAX_TASK_LENGTH) return undefined;
+  return { task, title: asked.reduce((longest, text) => (text.length > longest.length ? text : longest)) };
 }

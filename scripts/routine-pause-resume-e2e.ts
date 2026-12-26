@@ -722,6 +722,43 @@ try {
     return { hold };
   });
 
+  await step("Failed retries of one scheduled run count as one failure", async () => {
+    setSystemTime(at("08:01"));
+    await freshFixture("retried-run");
+    const { agentId, mailbox, scheduler } = current();
+    const id = createEvery("Retried report", 5);
+    const failRetry = async (deliveryId: string, turnId: string, cause: CauseCode) => {
+      await runCauseEffect(mailbox.requeueFailed(deliveryId));
+      const queued = mailbox.getDelivery(deliveryId)?.delivery;
+      assert.ok(queued);
+      scheduler.reconcileDeliveries(agentId, [queued]);
+      scheduler.noteFailureCause(deliveryId, cause);
+      await settleDelivery(deliveryId, turnId, "failed", "The retry failed.");
+    };
+    const count = () => {
+      const saved = current().database.commandResult(`routine:failure-streak:${id}`);
+      assert.ok(isDynamicRecord(saved));
+      return { count: saved.count, kindCount: saved.kindCount, kind: saved.kind };
+    };
+    const first = await settleScheduled(id, "failed", "billing", 5);
+    const before = count();
+    for (let retry = 1; retry <= 4; retry++) await failRetry(first, `retry-${retry}`, "billing");
+    assert.deepEqual(count(), before, "A retry added a failure.");
+    assert.equal(routine(id).failureHold ?? null, null, "Retries of one run slowed the routine.");
+    assert.equal(current().notices().length, 0, "Retries of one run warned the user.");
+    await failRetry(first, "retry-sign-in", "authentication");
+    assert.deepEqual(count(), { count: 1, kindCount: 1, kind: "sign-in" });
+    const second = await settleScheduled(id, "failed", "authentication", 5);
+    assert.deepEqual(count(), { count: 2, kindCount: 2, kind: "sign-in" });
+    await failRetry(first, "retry-late", "authentication");
+    await failRetry(second, "retry-second", "authentication");
+    assert.deepEqual(count(), { count: 2, kindCount: 2, kind: "sign-in" }, "A late retry added a failure.");
+    await settleScheduled(id, "failed", "authentication", 5);
+    assert.equal(routine(id).failureHold?.state, "slowed");
+    assert.deepEqual(current().errors, []);
+    return count();
+  });
+
   await step("Failures of a daily routine do not say that it runs less often", async () => {
     setSystemTime(at("08:01"));
     await freshFixture("daily-failures");

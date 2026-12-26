@@ -23,6 +23,7 @@ export interface RoutineFailureStreak {
   kind: RoutineFailureKind;
   cause: CauseCode;
   count: number;
+  countedRunAt: string | null;
   firstAt: string;
   kindCount: number;
   kindSince: string;
@@ -69,10 +70,16 @@ function routineFailureKind(failure: Pick<RoutineFailure, "cause" | "reported">)
   return failure.reported ? "reported" : (KIND_OF_CAUSE[failure.cause] ?? "other");
 }
 
-function holdEnd(kind: RoutineFailureKind, count: number, failure: RoutineFailure, now: Date): string {
+function holdEnd(
+  kind: RoutineFailureKind,
+  count: number,
+  countedRunAt: string,
+  failure: RoutineFailure,
+  now: Date,
+): string {
   const { steps } = RULES[kind];
   const step = steps[Math.min(count - SLOW_AFTER_FAILURES, steps.length - 1)] ?? 0;
-  const end = Date.parse(failure.scheduledFor) + step;
+  const end = Date.parse(countedRunAt) + step;
   const limitEndsAt = failure.cause === "usage_limit" ? (failure.runsOn?.limitEndsAt ?? null) : null;
   const limitEndsFirst = limitEndsAt !== null && limitEndsAt > now.getTime() && limitEndsAt < end;
   return new Date(limitEndsFirst ? limitEndsAt : end).toISOString();
@@ -87,19 +94,24 @@ export function nextFailureStreak(
   const kind = routineFailureKind(failure);
   const at = now.toISOString();
   const sameKind = previous?.kind === kind ? previous : null;
-  const count = (previous?.count ?? 0) + 1;
+  const lastRunAt = previous?.countedRunAt ?? null;
+  const retried = lastRunAt !== null && Date.parse(failure.scheduledFor) <= Date.parse(lastRunAt);
+  const countedRunAt = retried ? lastRunAt : failure.scheduledFor;
+  const added = retried ? 0 : 1;
+  const count = (previous?.count ?? 0) + added;
   return {
     routineUpdatedAt,
     kind,
     cause: failure.cause,
     count,
+    countedRunAt,
     firstAt: previous?.firstAt ?? at,
-    kindCount: (sameKind?.kindCount ?? 0) + 1,
+    kindCount: sameKind ? sameKind.kindCount + added : 1,
     kindSince: sameKind?.kindSince ?? at,
     provider: failure.runsOn?.provider ?? null,
     accountId: failure.runsOn?.accountId ?? null,
     choice: failure.runsOn?.choice ?? null,
-    holdUntil: count < SLOW_AFTER_FAILURES ? null : holdEnd(kind, count, failure, now),
+    holdUntil: count < SLOW_AFTER_FAILURES ? null : holdEnd(kind, count, countedRunAt, failure, now),
     pausedAt: null,
   };
 }
@@ -138,7 +150,7 @@ function streakKey(routineId: string): string {
 
 function savedStreak(value: unknown): RoutineFailureStreak | null {
   if (!isDynamicRecord(value)) return null;
-  const { routineUpdatedAt, cause, count, firstAt, kindCount, kindSince, holdUntil, pausedAt } = value;
+  const { routineUpdatedAt, cause, count, countedRunAt, firstAt, kindCount, kindSince, holdUntil, pausedAt } = value;
   const kind = ROUTINE_FAILURE_KINDS.find((known) => known === value.kind);
   if (
     !kind ||
@@ -155,6 +167,7 @@ function savedStreak(value: unknown): RoutineFailureStreak | null {
     kind,
     cause,
     count,
+    countedRunAt: isString(countedRunAt) ? countedRunAt : null,
     firstAt,
     kindCount,
     kindSince,

@@ -13,6 +13,7 @@ const STORE = join(ROOT, "src/renderer/src/features/conversation/stores/pending-
 const HELD_SENDS = join(ROOT, "src/renderer/src/features/conversation/pending-send-link.ts");
 const DRAFT_THREADS = join(ROOT, "src/renderer/src/features/channels/channel-draft-ids.ts");
 const FIRST_MORNING = join(ROOT, "src/renderer/src/features/first-morning/first-morning-store.ts");
+const FIRST_MORNING_PLAN = join(ROOT, "src/renderer/src/features/first-morning/first-morning-plan.ts");
 const MOBILE_SRC = join(ROOT, "apps/mobile/src");
 const MOBILE_STORE = join(MOBILE_SRC, "features/chat/model/outbox-store.ts");
 const MOBILE_OUTBOX = join(MOBILE_SRC, "features/chat/model/outbox.ts");
@@ -91,6 +92,7 @@ interface StoreView {
   remove(target: typeof TARGET, clientMessageId: string): SendView | undefined;
   takeMovable(serverId: string, fits: () => boolean): { draft: { text: string } }[];
   heldCount(serverId: string): number;
+  holdsDraft(draftId: string): boolean;
   movableCount(serverId: string): number;
   forgetServer(serverId: string): void;
   keepServers(accountId: string, serverIds: readonly string[]): void;
@@ -180,6 +182,16 @@ const {
   keepFirstMorningServers(accountId: string, serverIds: readonly string[]): void;
   saveFirstMorning(record: Record<string, string>): void;
 } = await import(pathToFileURL(FIRST_MORNING).href);
+const {
+  firstMorningTask,
+}: {
+  firstMorningTask(source: {
+    messages: readonly { author: string; body: string }[];
+    setupTask?: string;
+    ignored: readonly string[];
+    isOwnSender(memberId: string): boolean;
+  }): { task: string; title: string } | undefined;
+} = await import(pathToFileURL(FIRST_MORNING_PLAN).href);
 const { OutboxStore }: { OutboxStore: new (options: MobileStoreOptions) => MobileStoreView } = await import(
   pathToFileURL(MOBILE_STORE).href
 );
@@ -622,6 +634,53 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       saveFirstMorning({ ...record, startedAt, serverId: "local" });
       keepFirstMorningServers(ACCOUNT_ID, []);
       assert.equal(firstMorningRecord()?.serverId, "local");
+    },
+  },
+  {
+    name: "The attachment of a message is held until the message is sent or removed",
+    run: async () => {
+      const host = new Host(true);
+      const client = new Client(host, "account-attachments");
+      client.write("Read the plan", [{ id: "draft-sent" }]);
+      client.write("Read the notes", [{ id: "draft-removed" }]);
+      assert.equal(client.store.holdsDraft("draft-sent"), true);
+      assert.equal(client.store.holdsDraft("draft-removed"), true);
+      assert.equal(client.store.holdsDraft("draft-other"), false);
+      client.store.remove(TARGET, client.store.list(TARGET)[1]?.clientMessageId ?? "");
+      assert.equal(client.store.holdsDraft("draft-removed"), false);
+      host.online = true;
+      client.connect();
+      await until("the message arrives", () => host.messages.length === 1);
+      await until("the attachment is free", () => !client.store.holdsDraft("draft-sent"));
+    },
+  },
+  {
+    name: "The first-morning task is the request that got the reply, not the greeting before it",
+    run: async () => {
+      const you = (body: string) => ({ author: "you", body });
+      const agent = (body: string) => ({ author: "agent", body });
+      const answer = agent("Here are the three most important mails of today, with a short note for each one.");
+      const found = (messages: ReturnType<typeof you>[], setupTask?: string) =>
+        firstMorningTask({ messages, setupTask, ignored: ["Say hello to me"], isOwnSender: () => true });
+      const request = "Summarize my unread mail from customers every day";
+      assert.deepEqual(
+        found([you("Hello there, how are you"), agent("What can I do for you?"), you(request), answer]),
+        { task: `Hello there, how are you\n\n${request}`, title: request },
+      );
+      assert.deepEqual(found([you("Hi"), agent("Hi! What do you need?"), you(request), answer, you("Now do more")]), {
+        task: request,
+        title: request,
+      });
+      assert.deepEqual(found([you(request), agent("Which mailbox?"), you("Work"), answer]), {
+        task: `${request}\n\nWork`,
+        title: request,
+      });
+      assert.deepEqual(found([you("Say hello to me"), answer]), undefined);
+      assert.deepEqual(found([you(`${request}\n\nUse my mailbox.`), answer], request), {
+        task: request,
+        title: request,
+      });
+      assert.equal(found([you(request)]), undefined);
     },
   },
   {

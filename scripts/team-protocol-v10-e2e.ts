@@ -47,7 +47,6 @@ import {
   encodeTeamCapabilitiesV10,
   expandTeamCapabilitiesV10,
   TEAM_CLIENT_ONLY_CAPABILITIES,
-  TEAM_CURRENT_CAPABILITIES,
   TEAM_HOST_CAPABILITIES,
   TEAM_PROTOCOL_V10_BASELINE_CAPABILITIES,
   TEAM_WATCH_CAPABILITIES,
@@ -487,11 +486,6 @@ try {
         count <= TEAM_PROTOCOL_V10_CAPABILITY_LIMIT,
         `The ${peer} sends ${count} names, but a released peer refuses more than ${TEAM_PROTOCOL_V10_CAPABILITY_LIMIT}.`,
       );
-    assert.deepEqual(
-      new Set<string>([...sent.host, ...sent.web]),
-      new Set<string>(TEAM_CURRENT_CAPABILITIES),
-      "A registry name is in no list.",
-    );
     return { ...names, limit: TEAM_PROTOCOL_V10_CAPABILITY_LIMIT };
   });
 

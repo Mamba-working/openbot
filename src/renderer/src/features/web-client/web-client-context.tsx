@@ -344,6 +344,7 @@ export function createWebWorkspace(
   },
   hooks: {
     onStatus?: (status: AgentStatus) => void;
+    holdsDraft?: (draftId: string) => boolean;
   } = {},
 ) {
   const cachedHosts = readCachedWebHosts(props.accountId);
@@ -641,6 +642,7 @@ export function createWebWorkspace(
     {
       accountChanged: props.onSessionCheck,
       serversChanged: retryHosts,
+      holdsDraft: (draftId) => hooks.holdsDraft?.(draftId) ?? false,
       liveTicket: (sessionId, clientPublicKey) =>
         accountLive?.requestTicket(sessionId, clientPublicKey) ?? Promise.resolve(null),
       liveHosts: (bookmark) => accountLive?.requestHosts(bookmark) ?? Promise.resolve(null),

@@ -748,6 +748,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
         () => undefined,
       );
     },
+    holdsDraft: (draftId) => controller.pendingSends.holdsDraft(draftId),
   });
   const notifications = createWebServerNotifications(props.accountId);
   try {

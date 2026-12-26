@@ -13,6 +13,7 @@ import { scheduleRoutinePorts } from "../schedule/schedule-routine-create";
 import { trackFirstMorning } from "./first-morning-analytics";
 import {
   type FirstMorningPlan,
+  type FirstMorningTask,
   firstMorningPlan,
   firstMorningTask,
   lastMorning,
@@ -72,11 +73,11 @@ export function createFirstMorning(chat: FirstMorningChat) {
         isOwnSender: chat.isOwnSender,
       });
     },
-    (task) => {
+    (found) => {
       const saved = untrack(record);
-      if (task === undefined || saved?.stage !== "waiting") return;
+      if (found === undefined || saved?.stage !== "waiting") return;
       trackFirstMorning("eligible", saved.group, serverKind());
-      saveFirstMorning(saved.group === "treatment" ? { ...saved, stage: "offered", task } : undefined);
+      saveFirstMorning(saved.group === "treatment" ? { ...saved, stage: "offered", ...found } : undefined);
     },
   );
 
@@ -157,7 +158,7 @@ export function createFirstMorning(chat: FirstMorningChat) {
 
   async function create(
     source: RoutinesPort,
-    task: string,
+    { task, title }: FirstMorningTask,
     plan: FirstMorningPlan,
   ): Promise<{ created: RoutineEditorRecord; endFailure?: { cause: unknown } }> {
     const startedAt = performance.now();
@@ -166,7 +167,7 @@ export function createFirstMorning(chat: FirstMorningChat) {
     try {
       const { routine: created } = await source.save({
         routineId: null,
-        name: routineNameOf(plainTaskTitle(task) || task),
+        name: routineNameOf(plainTaskTitle(title) || title),
         instruction: t("onboarding.chat.morning.instruction", { task }),
         active: true,
         timezone: plan.timezone,
@@ -200,10 +201,10 @@ export function createFirstMorning(chat: FirstMorningChat) {
     const saved = untrack(record);
     const source = untrack(port);
     if (saved?.stage !== "offered" || !source?.endTimes) return;
-    const { accountId, serverId, agentId, group, startedAt, task } = saved;
+    const { accountId, serverId, agentId, group, startedAt, task, title } = saved;
     const now = new Date();
     const plan = Date.parse(shownPlan.firstRunAt) > now.getTime() ? shownPlan : firstMorningPlan(now, localTimeZone());
-    const { created, endFailure } = await create(source, task, plan).catch((caught: unknown) => {
+    const { created, endFailure } = await create(source, { task, title }, plan).catch((caught: unknown) => {
       trackFirstMorning("accepted", group, serverKind(), "failed");
       throw caught;
     });

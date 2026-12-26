@@ -117,6 +117,7 @@ interface WebRuntimeView {
   syncLive?(): boolean;
   connect(host: RemoteTeamHost): Promise<string[]>;
   listAgents(): Promise<ClientAgentSummary[]>;
+  upload(file: File): Promise<{ id: string }>;
   dispose(): Promise<void>;
 }
 
@@ -129,6 +130,7 @@ interface WebRuntimeModule {
       accountChanged(): Promise<void>;
       hostState(hostId: string, state: HostState): void;
       hostNotice(hostId: string, event: AgentEvent, agents: ClientAgentSummary[]): void;
+      holdsDraft?(draftId: string): boolean;
     },
     accountFetch: typeof fetch,
     dependencies: {
@@ -341,6 +343,8 @@ function createHostNetwork(hosts: readonly FakeHost[]) {
     cleared: null,
   };
   const dropped = new Set<FakePeer>();
+  const discardedDrafts: string[] = [];
+  let draftSerial = 0;
   let peerSerial = 0;
 
   function createPeer(actions: ActionsRef, peerOptions?: Parameters<typeof createRemoteTeamPeer>[1]): FakePeer {
@@ -410,6 +414,25 @@ function createHostNetwork(hosts: readonly FakeHost[]) {
       if (method === "GET" && path === TEAM_API_ROUTES.agents.all) {
         current.counters.agentReads += 1;
         return { status: 200, body: JSON.parse(JSON.stringify(current.agents)) };
+      }
+      if (method === "POST" && path.startsWith(`${TEAM_API_ROUTES.attachments}?`)) {
+        const query = new URLSearchParams(path.slice(path.indexOf("?")));
+        return {
+          status: 201,
+          body: {
+            id: `draft-${++draftSerial}`,
+            name: query.get("name"),
+            size: 4,
+            kind: "file",
+            mimeType: query.get("mime"),
+            previewKind: "text",
+            previewUrl: null,
+          },
+        };
+      }
+      if (method === "DELETE" && path.startsWith(`${TEAM_API_ROUTES.attachments}/`)) {
+        discardedDrafts.push(path.slice(TEAM_API_ROUTES.attachments.length + 1));
+        return { status: 200, body: {} };
       }
       return { status: 404, body: { error: "Not found" } };
     };
@@ -490,6 +513,7 @@ function createHostNetwork(hosts: readonly FakeHost[]) {
     created,
     createdOptions,
     open,
+    discardedDrafts,
     peerOf(hostId: string): FakePeer | null {
       return [...(byId.get(hostId)?.peers ?? [])][0] ?? null;
     },
@@ -579,6 +603,7 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
   const states = new Map<string, HostState>();
   const notices: string[] = [];
   const accessChanged: string[] = [];
+  const heldDrafts = new Set<string>();
   const channel = new BroadcastChannel(`web-multi-host-sync-${crypto.randomUUID()}`);
   const runtime = createWebWorkspaceRuntime(
     ACCOUNT_ID,
@@ -594,6 +619,7 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
         if (event.type === "follow-ups-changed" && event.ready) notices.push(id);
         if (event.type === "agent-access-changed") accessChanged.push(id);
       },
+      holdsDraft: (draftId) => heldDrafts.has(draftId),
     },
     Object.assign(async () => new Response(null, { status: 404 }), { preconnect: fetch.preconnect }),
     {
@@ -838,6 +864,23 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
       "a stale background peer falls back to a fresh connect",
       staleSwitch.dials === 1 && staleSwitch.compatibilityReads === 1 && runtime.syncLive?.() === true,
       staleSwitch,
+    );
+  }
+
+  if (current) {
+    const waiting = await runtime.upload(new File(["note"], "waiting.txt", { type: "text/plain" }));
+    const unsent = await runtime.upload(new File(["note"], "unsent.txt", { type: "text/plain" }));
+    heldDrafts.add(waiting.id);
+    await runtime.connect(alpha.info);
+    const afterSwitch = [...network.discardedDrafts];
+    await runtime.connect(beta.info);
+    heldDrafts.delete(waiting.id);
+    await runtime.connect(alpha.info);
+    record(
+      "a server switch keeps the attachment of a waiting message and deletes it after the message is removed",
+      isDeepStrictEqual(afterSwitch, [unsent.id]) &&
+        isDeepStrictEqual(network.discardedDrafts, [unsent.id, waiting.id]),
+      { afterSwitch, afterRemoval: [...network.discardedDrafts] },
     );
   }
 

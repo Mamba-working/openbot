@@ -549,6 +549,7 @@ async function pausedRoutineStartsAgainAfterTheFirstAnswer() {
         kind,
         cause,
         count: 5,
+        countedRunAt: null,
         firstAt: at,
         kindCount: 5,
         kindSince: at,

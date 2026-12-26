@@ -605,6 +605,16 @@ export function createPendingSendStore(saving: PendingSendSaving) {
       .filter((send) => send.target.serverId === serverId && matches(send)).length;
   }
 
+  function holdsDraft(draftId: string): boolean {
+    return [...queues.values()]
+      .flat()
+      .some(
+        (send) =>
+          send.state !== "sent" &&
+          (send.voiceRecordingDraftId === draftId || send.draft.attachments.some(({ id }) => id === draftId)),
+      );
+  }
+
   const heldCount = (serverId: string) => countOn(serverId, pendingSendHeld);
   const movableCount = (serverId: string) => countOn(serverId, pendingSendMovable);
 
@@ -646,6 +656,7 @@ export function createPendingSendStore(saving: PendingSendSaving) {
     forgetServer,
     keepServers,
     takeMovable,
+    holdsDraft,
     heldCount,
     movableCount,
   };

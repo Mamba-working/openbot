@@ -21,7 +21,13 @@ const targetShape = {
 const recordSchema = z.discriminatedUnion("stage", [
   z.object({ ...targetShape, stage: z.literal("waiting") }),
   z.object({ ...targetShape, stage: z.literal("declined") }),
-  z.object({ ...targetShape, stage: z.literal("offered"), task: z.string(), seen: z.boolean().optional() }),
+  z.object({
+    ...targetShape,
+    stage: z.literal("offered"),
+    task: z.string(),
+    title: z.string(),
+    seen: z.boolean().optional(),
+  }),
   z.object({
     ...targetShape,
     stage: z.enum(["confirming", "running"]),
