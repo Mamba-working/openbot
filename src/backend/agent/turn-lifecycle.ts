@@ -3450,10 +3450,12 @@ export class TurnLifecycle {
       }
       if (notification.method === "item/reasoning/summaryPartAdded" && !message.text) return;
     }
-    const text = this.#replyMask.append({ agentId, threadId, turnId }, itemId, message.text, delta);
-    const rewritten = !text.startsWith(message.text);
+    const {
+      text,
+      delta: shown,
+      rewritten,
+    } = this.#replyMask.appendDelta({ agentId, threadId, turnId }, itemId, message.text, delta);
     if (rewritten) this.#deltas.flush(`${threadId}:${turnId}:${itemId}`);
-    const shown = rewritten ? "" : text.slice(message.text.length);
     message.text = text;
     message.status = "streaming";
     if (
@@ -4262,10 +4264,13 @@ export class TurnLifecycle {
       case USAGE_LIMIT_METHOD: {
         const turnId = getString(params, "turnId");
         const resetsAt = isRecord(params) && typeof params.resetsAt === "number" ? params.resetsAt : null;
-        if (turnId && this.#runningTurns.has(turnId)) {
+        const running = turnId ? this.#runningTurns.get(turnId) : undefined;
+        if (turnId && running) {
           this.#limitedTurns.set(turnId, resetsAt);
           this.#backupWaitTurns.delete(turnId);
           if (isRecord(params) && params.creditsRefused === true) this.#creditsRefusedTurns.add(turnId);
+          const continues = getArray(params, "continues").filter(isString);
+          if (continues.length > 0) running.continues = continues;
         }
         return;
       }

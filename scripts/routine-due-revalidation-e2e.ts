@@ -836,6 +836,8 @@ async function failedRunWrite(boundary: "insert" | "advance"): Promise<void> {
     assert.equal(deliveryCount(fixture, saved.last), 1);
     fixture.database.connection.exec("DROP TRIGGER reject_first");
     await runCauseEffect(fixture.scheduler.processDue(saved.now));
+    assert.equal(deliveryCount(fixture, saved.first), 0);
+    await runCauseEffect(fixture.scheduler.processDue(new Date(saved.now.getTime() + 2_000)));
     for (const routine of [saved.first, saved.changed, saved.last]) assert.equal(deliveryCount(fixture, routine), 1);
   } finally {
     fixture.close();
