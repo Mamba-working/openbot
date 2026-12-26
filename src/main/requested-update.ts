@@ -442,13 +442,13 @@ export class RequestedUpdate extends EventEmitter<{ preference: [UpdatePreferenc
     const version = this.#updater.getStatus().availableVersion;
     const refusal = yield* policy.findRefusal(this.#required);
     if (this.#schedule !== schedule || this.#installing) return false;
+    this.#setRefusal(refusal?.reason ?? null);
     const status = this.#updater.getStatus();
     if (status.phase !== "ready") return false;
     if (status.availableVersion !== version) {
       this.#scheduleAttempt(this.#graceMs);
       return false;
     }
-    this.#setRefusal(refusal?.reason ?? null);
     if (!refusal) return true;
     this.#log(`The automatic install of ${version} is refused: ${refusal.reason}.`);
     if (!refusal.retry) {

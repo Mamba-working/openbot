@@ -16,6 +16,8 @@ import type {
 } from "@openbot/ui/features/sidebar/sidebar-open-requests";
 import { type Accessor, createEffect, createMemo, createSignal, onCleanup } from "solid-js";
 import type { ThreadWaits } from "../agent-threads/conversation-threads";
+import type { ConversationController } from "../conversation/conversation-controller-context";
+import { promptRequestKey, typedPromptAnswersKey } from "../conversation/conversation-keys";
 
 export type OpenRequestPlace = { kind: "channel"; channelId: string } | { kind: "thread"; taskId: string };
 
@@ -84,7 +86,9 @@ export function createOpenRequests(input: OpenRequestsInput) {
     return [
       ...prompts.flatMap((prompt) => {
         const shared = base("question", prompt, questionWait(prompt.questions).detail);
-        return shared ? [{ ...shared, kind: "question" as const, questions: prompt.questions }] : [];
+        return shared
+          ? [{ ...shared, kind: "question" as const, turnId: prompt.turnId, questions: prompt.questions }]
+          : [];
       }),
       ...approvals.flatMap((approval) => {
         const shared = base("approval", approval, approvalWait(approval).detail);
@@ -111,16 +115,17 @@ export function createOpenRequests(input: OpenRequestsInput) {
 
 export type OpenAnswerDrafts = (request: SidebarOpenQuestion) => OpenAnswerDraft;
 
-export function createOpenAnswerDrafts(serverId: Accessor<string | undefined>): OpenAnswerDrafts {
-  const kept = new Map<string, Record<string, string>>();
+export function createOpenAnswerDrafts(
+  serverId: Accessor<string | undefined>,
+  answers: Pick<ConversationController, "typedPromptAnswers" | "keepTypedPromptAnswers">,
+): OpenAnswerDrafts {
   return (request) => {
-    const key = JSON.stringify([serverId() ?? null, request.id, request.questions]);
+    const promptKey = promptRequestKey(request.turnId, request.requestId);
+    if (promptKey === null) return { value: undefined, keep: () => {} };
+    const key = typedPromptAnswersKey(serverId() ?? "local", request.agent.id, promptKey);
     return {
-      value: kept.get(key),
-      keep: (typed) => {
-        if (typed) kept.set(key, typed);
-        else kept.delete(key);
-      },
+      value: answers.typedPromptAnswers[key],
+      keep: (typed) => answers.keepTypedPromptAnswers(key, typed),
     };
   };
 }

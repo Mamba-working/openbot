@@ -47,7 +47,12 @@ import { useChannels } from "../channels/channels-context";
 import { backgroundWorkKey } from "../conversation/background-work-key";
 import { useConversation } from "../conversation/conversation-context";
 import { useConversationController } from "../conversation/conversation-controller-context";
-import { agentConversationKey, composerDraftKey, promptRequestKey } from "../conversation/conversation-keys";
+import {
+  agentConversationKey,
+  composerDraftKey,
+  promptRequestKey,
+  typedPromptAnswersRequest,
+} from "../conversation/conversation-keys";
 import { latestIncomingConversationMessage } from "../conversation/conversation-read-state";
 import { createPromptSuggestionTracker } from "../conversation/prompt-suggestions";
 import { noteSocialFollowReplyCompleted } from "../conversation/social-follow-prompt";
@@ -170,6 +175,7 @@ export function AgentEventBridge() {
     setContextStates,
     setThreadContextStates,
     setQueues,
+    pendingPrompts,
     setPendingPrompts,
     setPresentedPromptResolutions,
     submittedPromptRequests,
@@ -487,6 +493,7 @@ export function AgentEventBridge() {
       case "agent-input-resolved":
         if (event.kind === "prompt") {
           if (promptListRead !== "idle") endedDuringPromptListRead.add(`request:${event.requestId}`);
+          settleTypedAnswers((request) => request.requestId === String(event.requestId));
           setPendingPrompts((current) =>
             withoutAttention(
               current,
@@ -645,6 +652,19 @@ export function AgentEventBridge() {
       });
   }
 
+  function settleTypedAnswers(settled: (request: { promptKey: string; requestId: string }) => boolean): void {
+    const serverId = activeServerId();
+    conversationController.settleTypedPromptAnswers((key) => {
+      const request = typedPromptAnswersRequest(key);
+      return request?.serverId === serverId && settled(request);
+    });
+  }
+
+  function settleAnswersNotIn(open: readonly { turnId: string; requestId: string | number }[]): void {
+    const openKeys = new Set(open.map((prompt) => promptRequestKey(prompt.turnId, prompt.requestId)));
+    settleTypedAnswers((request) => !openKeys.has(request.promptKey));
+  }
+
   function readListedPrompts(): void {
     if (promptListRead !== "idle") {
       promptListRead = "again";
@@ -670,6 +690,10 @@ export function AgentEventBridge() {
             withListedPrompts(pending, open, submittedPromptRequests(), askedDuringPromptListRead),
           ),
         );
+        settleAnswersNotIn([
+          ...open,
+          ...Object.values(pendingPrompts()).flatMap((pending) => (pending?.type === "prompt" ? [pending] : [])),
+        ]);
       })
       .catch(() => undefined)
       .finally(() => {
@@ -752,7 +776,8 @@ export function AgentEventBridge() {
       ),
     );
     setPendingPrompts((current) => reconcileAttentionPrompts(current, snapshot, submittedPromptRequests()));
-    if (!snapshot.attentionComplete) readListedPrompts();
+    if (snapshot.attentionComplete) settleAnswersNotIn(snapshot.pendingPrompts);
+    else readListedPrompts();
     setApprovalsComplete(snapshot.attentionComplete);
     setApprovals((current) => {
       const next = reconcileAttentionApprovals(current, snapshot);

@@ -674,6 +674,7 @@ export interface TurnHooks {
     memoryCommitted: boolean,
   ): Effect.Effect<void>;
   turnStopped(agentId: string, taskId: string | null, turnId: string): boolean;
+  modelAnswered(agentId: string, threadId: string, turnId: string): void;
   userStoppedTask(taskId: string, turnId: string): boolean;
   newChatRequested(agentId: string): boolean;
   hasOpenWait(agentId: string, deliveryIds: readonly string[]): boolean;
@@ -976,6 +977,7 @@ export class TurnLifecycle {
   readonly #heldNoAnswerNotices = new Map<string, HeldNoAnswerNotice>();
   readonly #unshownTraces = new Map<string, ConversationTurnTrace>();
   readonly #searchTurns = new Map<string, true>();
+  readonly #handledCommandTurns = new Map<string, true>();
   readonly #quietEndTimers = new Map<string, NodeJS.Timeout>();
   readonly #quietStops = new Set<string>();
   readonly #providerExitTurns = new Map<string, string | null>();
@@ -3334,6 +3336,8 @@ export class TurnLifecycle {
   #emitTurnCompleted(event: Extract<AgentEvent, { type: "turn-completed" }>): void {
     const selfStarted = this.#selfStartedOrigins.get(event.turnId);
     if (selfStarted) selfStarted.state = event.status === "completed" ? "completed" : "stopped";
+    if (event.status === "completed" && !event.endReason && !this.#handledCommandTurns.has(event.turnId))
+      this.#hooks.modelAnswered(event.agentId, event.threadId, event.turnId);
     this.#hooks.emit(event);
   }
 
@@ -4014,6 +4018,7 @@ export class TurnLifecycle {
         const turnId = getString(turn, "id");
         if (!turnId || this.#completingTurns.has(turnId) || this.#endedTurns.has(turnId)) return;
         this.#releaseQuietAnswers(turnId);
+        if (turn?.handledCommand === true) keepBounded(this.#handledCommandTurns, turnId, true);
         const reported = getString(turn, "status") ?? "completed";
         if (
           reported === "interrupted" &&

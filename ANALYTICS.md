@@ -324,8 +324,8 @@ and only a loopback `http:` origin is accepted.
 1. Product Health: weekly meaningful accounts, successful-turn rate, P50/P90 duration, and failures
    by provider/model/app version.
 2. Activation: app opened, onboarding completed, provider available, agent created, message sent,
-   and first successful user-originated turn. Compare host generations before and after 33 only with
-   the correction in [Routine turns and greetings](#routine-turns-and-greetings).
+   and first successful user-originated turn. Compare host generations before 34 with generation
+   34 and later only with the correction in [Routine turns and greetings](#routine-turns-and-greetings).
 3. Retention: W1 and W4 return to another successful user-originated turn.
 4. Growth: landing view to download and invitation view to open/download, plus engaged sessions that
    contain a download click, an allowlisted public-link click, or an invitation open/download action;

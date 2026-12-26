@@ -1078,10 +1078,7 @@ export class UsageLimitGate {
     if (this.#limits.get(key) !== limit || limit.timer !== null || typeof resetsAt === "number") return;
     if (resetsAt === null || known === null) {
       if (named !== null) this.#readReleased.set(key, named);
-      if (resetsAt === null) {
-        this.#recovery.proven(key);
-        yield* this.#provenShared(limit, null);
-      }
+      if (resetsAt === null) this.#recovery.proven(key);
       yield* this.#release(key);
     } else this.#arm(key, limit);
   });
@@ -1179,8 +1176,6 @@ export class UsageLimitGate {
     limit.resetsAt = resetsAt;
     limit.resetFromUsage = true;
     this.#recovery.windowRead(key, resetsAt);
-    for (const shared of this.#sharedKeys(limit))
-      if (this.#limits.has(shared.key)) this.#recovery.windowRead(shared.key, resetsAt);
     this.#arm(key, limit);
     if (changed) this.#hooks.emitRuntimeSnapshot();
     return resetsAt;

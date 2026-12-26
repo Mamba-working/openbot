@@ -814,7 +814,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       controller.setChannelDrafts({});
       controller.setThreadDrafts(draftsOfOtherHosts);
       controller.setTasksPageDrafts(() => ({}));
-      controller.clearTypedPromptAnswers();
+      if (revoked) controller.clearTypedPromptAnswers();
       const editAgentId = untrack(controller.editingAgentId);
       const editServerId = untrack(controller.editingServerId);
       if (!revoked && editAgentId && editServerId) {
@@ -988,7 +988,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
       ? servers().map(({ id, state }) => ({ id, online: state === "online" }))
       : null,
   );
-  forgetRemovedServers(controller.pendingSends, () =>
+  forgetRemovedServers(controller, () =>
     workspace.state.hostsLoaded && !workspace.state.hostsError
       ? {
           accountId: props.accountId,
@@ -3970,7 +3970,7 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     channels.close();
     await workspace.select(id);
   }
-  const answerDrafts = createOpenAnswerDrafts(() => workspace.state.host?.hostId);
+  const answerDrafts = createOpenAnswerDrafts(() => workspace.state.host?.hostId, controller);
   const openRequests = createOpenRequests({
     serverId: () => (workspace.state.status === "online" ? workspace.state.host?.hostId : undefined),
     waits: threadWaits,

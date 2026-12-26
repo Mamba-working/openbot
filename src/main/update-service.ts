@@ -1093,6 +1093,7 @@ export class UpdateService extends EventEmitter<UpdateServiceEvents> {
   }
 
   #markAvailable(version: string): void {
+    if (this.#status.availableVersion !== version) this.#automaticRefusal = null;
     this.#setStatus({
       phase: "available",
       availableVersion: version,

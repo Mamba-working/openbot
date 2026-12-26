@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
+import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import { createOpenBotLogger } from "@openbot/logging";
 import { plugin } from "bun";
 
@@ -61,6 +62,10 @@ interface SendView extends OutgoingSend {
   retrySafe: boolean;
 }
 
+interface AttachmentView {
+  id: string;
+}
+
 interface LinkView {
   accountId: string;
   server(serverId: string): { online: boolean; repeatSafe: boolean | null };
@@ -70,14 +75,14 @@ interface LinkView {
 interface StoreView {
   add(
     target: typeof TARGET,
-    input: { draft: { text: string; attachments: []; replyToMessageId: null }; text: string; retrySafe: boolean },
+    input: { draft: DraftView; text: string; retrySafe: boolean },
     delivery: { deliver(send: OutgoingSend): Promise<SendResult>; online(): boolean; onFailed(): void },
   ): void;
   list(target: typeof TARGET): readonly SendView[];
   connect(link: LinkView | null): void;
   retry(target: typeof TARGET, clientMessageId: string): void;
   remove(target: typeof TARGET, clientMessageId: string): SendView | undefined;
-  takeMovable(serverId: string): { draft: { text: string } }[];
+  takeMovable(serverId: string, fits: () => boolean): { draft: { text: string } }[];
   heldCount(serverId: string): number;
   movableCount(serverId: string): number;
   forgetServer(serverId: string): void;
@@ -86,7 +91,7 @@ interface StoreView {
 
 interface DraftView {
   text: string;
-  attachments: [];
+  attachments: AttachmentView[];
   replyToMessageId: null;
 }
 
@@ -96,8 +101,11 @@ interface HeldSendsController {
   pendingSends: StoreView;
   editingAgentId(): string | null;
   editingServerId(): string | null;
+  drafts(): DraftMap;
   setDrafts(change: (drafts: DraftMap) => DraftMap): void;
+  channelDrafts(): DraftMap;
   setChannelDrafts(change: (drafts: DraftMap) => DraftMap): void;
+  editingDraftBackup(): DraftView | null;
   setEditingDraftBackup(change: (backup: DraftView | null) => DraftView): void;
 }
 
@@ -225,10 +233,10 @@ class Client {
     });
   }
 
-  write(text: string): void {
+  write(text: string, attachments: AttachmentView[] = []): void {
     this.#store.add(
       TARGET,
-      { draft: { text, attachments: [], replyToMessageId: null }, text, retrySafe: this.host.dropsRepeats },
+      { draft: { text, attachments, replyToMessageId: null }, text, retrySafe: this.host.dropsRepeats },
       { deliver: (send) => this.host.receive(send), online: () => this.host.online, onFailed: () => undefined },
     );
   }
@@ -354,7 +362,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       client.setOnline(false);
       for (const text of ["draft one", "draft two"]) client.write(text);
       assert.deepEqual(
-        client.store.takeMovable(SERVER_ID).map(({ draft }) => draft.text),
+        client.store.takeMovable(SERVER_ID, () => true).map(({ draft }) => draft.text),
         ["draft one", "draft two"],
       );
       const restarted = client.restart();
@@ -377,8 +385,11 @@ const cases: { name: string; run: () => Promise<void> }[] = [
             pendingSends: client.store,
             editingAgentId: () => editingAgentId,
             editingServerId: () => (editingAgentId === null ? null : SERVER_ID),
+            drafts: () => drafts,
             setDrafts: (change) => Object.assign(drafts, change(drafts)),
+            channelDrafts: () => ({}),
             setChannelDrafts: () => assert.fail("An agent message went to a channel draft."),
+            editingDraftBackup: () => backup,
             setEditingDraftBackup: (change) => {
               backup = change(backup);
             },
@@ -398,6 +409,36 @@ const cases: { name: string; run: () => Promise<void> }[] = [
     },
   },
   {
+    name: "A message whose files do not fit in the draft stays in the outbox",
+    run: async () => {
+      const client = new Client(new Host(true));
+      const files = (name: string, count: number) =>
+        Array.from({ length: count }, (_, index) => ({ id: `${name}-${index}` }));
+      client.write("first", files("first", INPUT_LIMITS.attachments - 1));
+      client.write("too many", files("too-many", 2));
+      const drafts: DraftMap = {};
+      heldSendsMover(
+        {
+          pendingSends: client.store,
+          editingAgentId: () => null,
+          editingServerId: () => null,
+          drafts: () => drafts,
+          setDrafts: (change) => Object.assign(drafts, change(drafts)),
+          channelDrafts: () => ({}),
+          setChannelDrafts: () => assert.fail("An agent message went to a channel draft."),
+          editingDraftBackup: () => null,
+          setEditingDraftBackup: () => assert.fail("No message is edited."),
+        },
+        SERVER_ID,
+      )?.();
+      assert.deepEqual(client.states(), ["too many:held"]);
+      assert.deepEqual(
+        Object.values(drafts).map(({ text, attachments }) => [text, attachments.length]),
+        [["first", INPUT_LIMITS.attachments - 1]],
+      );
+    },
+  },
+  {
     name: "A message that the host can have is not moved to the draft",
     run: async () => {
       let client = new Client(new Host(true));
@@ -410,7 +451,7 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       assert.equal(client.store.heldCount(SERVER_ID), 2);
       assert.equal(client.store.movableCount(SERVER_ID), 1);
       assert.deepEqual(
-        client.store.takeMovable(SERVER_ID).map(({ draft }) => draft.text),
+        client.store.takeMovable(SERVER_ID, () => true).map(({ draft }) => draft.text),
         ["new"],
       );
       assert.equal(client.store.movableCount(SERVER_ID), 0);

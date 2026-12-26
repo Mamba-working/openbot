@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { EventEmitter } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -11,15 +10,14 @@ import {
   TURN_FAILURE_NOTICE_ITEM_TYPE,
 } from "@openbot/contracts/ipc";
 import { sourceText } from "@openbot/i18n/source";
-import { Effect } from "effect";
 import type { RoutineFailureStreak } from "../src/backend/agent/routine-failure-streak";
-import type { AgentBrowserHost } from "../src/backend/agent/turn-lifecycle";
-import type { AgentClient, DiagnosticOrigin } from "../src/backend/agent-client";
-import type { ClaudeCliInfo } from "../src/backend/cli";
-import type { AppServerNotification, AppServerRequest, RequestId, ResponseDecoder } from "../src/backend/protocol";
+import type { ResponseDecoder } from "../src/backend/protocol";
 import { providerSync } from "../src/backend/provider-client-effects";
-import type { ReadProviderHistory } from "../src/backend/provider-history";
 import { readJsonLines } from "./complete-lines";
+import { ClaudeStandIn } from "./provider-fakes/agent-stand-in";
+import { claudeProgram } from "./provider-fakes/claude-program";
+import { idleAgentBrowser as browser } from "./provider-fakes/host";
+import { waitFor } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/turn-recovery-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-turn-recovery-"));
@@ -44,7 +42,8 @@ type Mode =
   | "thinking"
   | "late-output"
   | "limit-with-reset"
-  | "limit-without-reset";
+  | "limit-without-reset"
+  | "clear";
 
 process.env.HOME = home;
 process.env.OPENBOT_CLAUDE_PATH = claudeExecutable;
@@ -58,22 +57,10 @@ const { runCauseEffect } = await import("../src/backend/effect-boundary");
 const { MailboxStore } = await import("../src/backend/mailbox-store");
 const { OpenBotDatabase } = await import("../src/backend/openbot-database");
 
-const STAND_IN_CLAUDE = `#!${process.execPath}
-const fs = require("node:fs");
-const { randomUUID } = require("node:crypto");
-const args = process.argv.slice(2);
-if (args.includes("--version")) {
-  process.stdout.write("2.1.354 (Claude Code)\\n");
-  process.exit(0);
-}
-const option = (name) => {
-  const index = args.findIndex((arg) => arg === name || arg.startsWith(name + "="));
-  if (index < 0) return null;
-  return args[index] === name ? (args[index + 1] ?? null) : args[index].slice(name.length + 1);
-};
-const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
+const STAND_IN_CLAUDE = claudeProgram({
+  version: "2.1.354",
+  body: `const sessionId = option("--resume") ?? option("--session-id") ?? randomUUID();
 let model = option("--model");
-const write = (message) => process.stdout.write(JSON.stringify(message) + "\\n");
 const base = () => ({ parent_tool_use_id: null, session_id: sessionId, uuid: randomUUID() });
 let timers = [];
 let open = false;
@@ -129,6 +116,11 @@ const modes = {
   },
   "limit-with-reset": () => limit(${RESETS_AT}),
   "limit-without-reset": () => limit(null),
+  clear: (message) => result({ subtype: "success", is_error: false, result: "", local_command: "clear", user_message_uuid: message.uuid }),
+};
+const abort = () => {
+  if (!open) return;
+  result({ subtype: "error_during_execution", is_error: true, errors: ["Request was aborted."], terminal_reason: "aborted_streaming" });
 };
 const turn = (message) => {
   const text = JSON.stringify(message.message);
@@ -137,138 +129,29 @@ const turn = (message) => {
   fs.appendFileSync(${JSON.stringify(turnLog)}, JSON.stringify({ name, mode, model, hasFile: text.includes("note-of-the-user.txt") }) + "\\n");
   open = true;
   stopMs = 0;
-  modes[mode]();
-};
-let buffer = "";
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (chunk) => {
-  buffer += chunk;
-  let newline = buffer.indexOf("\\n");
-  while (newline >= 0) {
-    const line = buffer.slice(0, newline).trim();
-    buffer = buffer.slice(newline + 1);
-    newline = buffer.indexOf("\\n");
-    if (!line) continue;
-    const message = JSON.parse(line);
-    if (message.type === "control_request") {
-      if (message.request?.subtype === "set_model") model = message.request.model ?? model;
-      write({ type: "control_response", response: { subtype: "success", request_id: message.request_id, response: {} } });
-      const abort = () => result({ subtype: "error_during_execution", is_error: true, errors: ["Request was aborted."],
-        terminal_reason: "aborted_streaming" });
-      if (message.request?.subtype === "interrupt" && open) {
-        if (stopMs) setTimeout(() => { if (open) abort(); }, stopMs);
-        else abort();
-      }
-    } else if (message.type === "user") turn(message);
-  }
+  modes[mode](message);
+};`,
+  onMessage: `if (message.request?.subtype === "set_model") model = message.request.model ?? model;
+    if (message.request?.subtype === "interrupt") setTimeout(abort, stopMs);`,
 });
-process.stdin.on("end", () => process.exit(0));
-`;
 
-interface ClientEvents {
-  notification: [notification: AppServerNotification];
-  request: [request: AppServerRequest];
-  exit: [error: Error];
-  diagnostic: [message: string, origin?: DiagnosticOrigin];
-}
-
-class ClaudeStandIn extends EventEmitter<ClientEvents> implements AgentClient {
-  readonly provider = "claude";
-  readonly contextCompaction = "native";
-  readonly #real: InstanceType<typeof ClaudeAgentClient>;
-  readonly readHistory: ReadProviderHistory;
-
-  constructor(cli: ClaudeCliInfo) {
-    super();
-    this.#real = new ClaudeAgentClient(cli);
-    this.readHistory = this.#real.readHistory;
-    this.#real.on("notification", (notification) => this.emit("notification", notification));
-    this.#real.on("request", (request) => this.emit("request", request));
-    this.#real.on("diagnostic", (message) => this.emit("diagnostic", message));
-    this.#real.on("exit", (error) => this.emit("exit", error));
-  }
-
-  get running(): boolean {
-    return this.#real.running;
-  }
-
-  start(): void {
-    this.#real.start();
-  }
-
-  stop() {
-    return this.#real.stop();
-  }
-
-  canReleaseProcess = () => this.#real.canReleaseProcess();
-
+class TurnRecoveryStandIn extends ClaudeStandIn {
   turnSilence(externalThreadId: string, turnId: string) {
-    return this.#real.turnSilence(externalThreadId, turnId);
+    return this.real.turnSilence(externalThreadId, turnId);
   }
 
-  releaseThread(externalThreadId: string) {
-    return this.#real.releaseThread(externalThreadId);
-  }
-
-  releaseIdleThreads() {
-    return this.#real.releaseIdleThreads();
-  }
-
-  request<T>(method: string, params: unknown, decoder: ResponseDecoder<T>, timeoutMs?: number) {
-    if (!this.#real.running) return this.#real.request(method, params, decoder, timeoutMs);
-    switch (method) {
-      case "account/read":
-        return providerSync(() => decoder({ account: { type: "claude", email: "claude@example.com" } }));
-      case "account/rateLimits/read":
-        return providerSync(() => decoder({ rateLimits: null, rateLimitsByLimitId: null }));
-      case "model/list":
-        return providerSync(() =>
-          decoder({
-            data: [
-              { model: CLAUDE_MODEL, displayName: "Claude" },
-              { model: OTHER_MODEL, displayName: "Claude Sonnet" },
-            ],
-          }),
-        );
-      default:
-        return this.#real.request(method, params, decoder, timeoutMs);
-    }
-  }
-
-  notify(): void {
-    this.#real.notify();
-  }
-
-  respond(id: RequestId, result: unknown): void {
-    this.#real.respond(id, result);
-  }
-
-  respondError(id: RequestId, error: Parameters<AgentClient["respondError"]>[1]): void {
-    this.#real.respondError(id, error);
+  override request<T>(method: string, params: unknown, decoder: ResponseDecoder<T>, timeoutMs?: number) {
+    if (!this.running || method !== "model/list") return super.request(method, params, decoder, timeoutMs);
+    return providerSync(() =>
+      decoder({
+        data: [
+          { model: CLAUDE_MODEL, displayName: "Claude" },
+          { model: OTHER_MODEL, displayName: "Claude Sonnet" },
+        ],
+      }),
+    );
   }
 }
-
-const unused = () => Effect.die(new Error("Not used by this check."));
-const browser: AgentBrowserHost = {
-  listTabs: () => [],
-  toolCanUseTab: () => false,
-  beginTakeover: unused,
-  endTakeover: () => {},
-  userControlTabFor: () => null,
-  awaitUserControlRelease: unused,
-  resolveUploadTarget: unused,
-  handleDynamicTool: unused,
-  onChanged: () => () => {},
-  onControlChanged: () => () => {},
-  onDocumentChanged: () => () => {},
-  clearControls: () => {},
-  endControl: () => {},
-  close: () => Effect.void,
-  clearAgentSession: () => Effect.void,
-  shareTab: () => undefined,
-  unshareThread: () => undefined,
-  agentTab: () => null,
-};
 
 const report: { checks: { name: string; passed: boolean; detail?: unknown }[]; passed: boolean; error?: string } = {
   checks: [],
@@ -278,16 +161,6 @@ const report: { checks: { name: string; passed: boolean; detail?: unknown }[]; p
 function pass(name: string, condition: boolean, detail?: unknown) {
   report.checks.push({ name, passed: condition, detail });
   assert.ok(condition, `${name}: ${JSON.stringify(detail)}`);
-}
-
-async function waitFor<T>(label: string, read: () => T | null | undefined | false, timeoutMs = 20_000): Promise<T> {
-  const deadline = Date.now() + timeoutMs;
-  for (;;) {
-    const value = read();
-    if (value) return value;
-    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${label}.`);
-    await new Promise((done) => setTimeout(done, 15));
-  }
 }
 
 const modes: Record<string, Mode> = {};
@@ -318,7 +191,7 @@ function openService() {
     preferredProvider: "claude",
     offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
     turnSilenceNoticeMs: NOTICE_MS,
-    clientFactory: (_provider, cli) => new ClaudeStandIn(cli),
+    clientFactory: (_provider, cli) => new TurnRecoveryStandIn(new ClaudeAgentClient(cli), CLAUDE_MODEL),
   });
   const events: AgentEvent[] = [];
   agents.on("event", (event) => events.push(event));
@@ -357,6 +230,8 @@ function openService() {
       (error: unknown) => (error instanceof Error ? error.message : String(error)),
     );
   const chat = async (agentId: string) => (await runCauseEffect(agents.readConversation(agentId))).messages;
+  const completedTurns = (agentId: string) =>
+    events.filter((event) => event.type === "turn-completed" && event.agentId === agentId).length;
   const endReasons = (agentId: string) =>
     events.flatMap((event) =>
       event.type === "turn-completed" && event.agentId === agentId && event.endReason ? [event.endReason] : [],
@@ -373,6 +248,7 @@ function openService() {
     retry,
     chat,
     endReasons,
+    completedTurns,
     close: async () => {
       await runCauseEffect(agents.stop()).catch(() => {});
       database.close();
@@ -690,6 +566,14 @@ async function pausedRoutineStartsAgainAfterTheFirstAnswer() {
     const active = (routineId: string) =>
       second.agents.listRoutines(agentId).find(({ id }) => id === routineId)?.active;
     pass("A restart alone does not start a routine that a refused sign-in paused", active(signInRoutine) === false);
+    setMode("case-routine", "clear");
+    await second.completed(await second.send(agentId, "case-routine"));
+    await waitFor("the end of the command turn", () => second.completedTurns(agentId) === 1);
+    pass(
+      "A command that Claude Code handles with no model does not start the paused routine",
+      active(signInRoutine) === false && turnsOf("case-routine").at(-1)?.mode === "clear",
+    );
+    setMode("case-routine", "answer");
     await second.completed(await second.send(agentId, "case-routine"));
     await waitFor("the routine to start again", () => active(signInRoutine) === true);
     pass(

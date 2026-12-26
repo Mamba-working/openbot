@@ -150,7 +150,7 @@ export function AppProviders(props: ParentProps<AppProps>): JSX.Element {
 function ServerScopeBoundary(props: ParentProps<ScopedConversationProps>): JSX.Element {
   const { activeServerId } = useServers();
   const emptyWorkspace = Symbol();
-  createRemovedServerForgetting(untrack(() => props.stableConversation.pendingSends));
+  createRemovedServerForgetting(untrack(() => props.stableConversation));
   return (
     <Show keyed when={activeServerId() || emptyWorkspace}>
       <ScopedProviders stableConversation={props.stableConversation}>{props.children}</ScopedProviders>

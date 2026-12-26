@@ -625,6 +625,7 @@ function WebAppContent() {
         mcpInstallRequest: mcpInstallRequest(),
         emailLink: emailLink(),
         start: startLink(),
+        paymentLink: initialBillingLink?.event === null && billingReturn(),
       });
       window.location.assign(value.authorizationUrl);
       return;

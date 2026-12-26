@@ -200,6 +200,38 @@ async function waitingTriggers(app: Awaited<ReturnType<typeof open>>) {
   }
 }
 
+async function retriedManualRun(app: Awaited<ReturnType<typeof open>>) {
+  const before = clock;
+  modelFails = true;
+  const detail = await runCauseEffect(
+    app.workflows.create({ title: "Fails when started by hand", graph: modelGraph(EVERY_15, ZONE) }),
+  );
+  const id = detail.summary.id;
+  const failed = () => notices.filter((notice) => notice.kind === "failed" && notice.workflowId === id).length;
+  const failedSteps = async (runId: string) =>
+    (await runCauseEffect(app.workflows.run(runId))).steps.filter((step) => step.status === "failed");
+  const ended = (runId: string, count: number) =>
+    until(
+      async () =>
+        (await failedSteps(runId)).length === count &&
+        (await app.runsOf(id)).find((run) => run.id === runId)?.status === "failed",
+      "the manual run ends",
+    );
+  const { run } = await runCauseEffect(app.workflows.startRun({ workflowId: id, requestId: "manual-fails" }));
+  await ended(run.id, 1);
+  check("a manual run that fails at once gives no notice", failed() === 0, failed());
+  clock = new Date(clock.getTime() + 10 * 60_000);
+  const [step] = await failedSteps(run.id);
+  if (!step) throw new Error("The manual run has no failed step.");
+  await runCauseEffect(app.workflows.retryStep({ stepId: step.id, requestId: "retry-by-hand" }));
+  await ended(run.id, 2);
+  check("a retry by hand that fails at once gives no notice", failed() === 0, failed());
+  modelFails = false;
+  await runCauseEffect(app.workflows.remove(id));
+  clock = before;
+  modelPrompts.length = 0;
+}
+
 async function failingWorkflow(start: Awaited<ReturnType<typeof open>>) {
   let app = start;
   const before = clock;
@@ -248,6 +280,7 @@ async function failingWorkflow(start: Awaited<ReturnType<typeof open>>) {
 try {
   let app = await open();
   await waitingTriggers(app);
+  await retriedManualRun(app);
   app = await failingWorkflow(app);
   const quarter = await runCauseEffect(app.workflows.create({ title: "Every quarter hour" }));
   const quarterId = quarter.summary.id;

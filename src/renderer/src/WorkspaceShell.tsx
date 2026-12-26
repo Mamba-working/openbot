@@ -260,7 +260,7 @@ export function WorkspaceShell(props: {
     billingDetails: appPort().billing,
     errorMessage: (error) => errorMessage(error, t("server.paywall.checkoutFailed")),
   });
-  const answerDrafts = createOpenAnswerDrafts(() => activeServer()?.id);
+  const answerDrafts = createOpenAnswerDrafts(() => activeServer()?.id, controller);
   const fullScreenServer = () => planScreenShown() || paywall.server() !== null;
   const sidebarShown = () => !secondaryWindow && !fullScreenServer();
   const topRowControls = () => {

@@ -1,4 +1,5 @@
 import { leadingAddress } from "@openbot/contracts/chat-tag-references";
+import { INPUT_LIMITS } from "@openbot/contracts/input-limits";
 import type { ServerSummary } from "@openbot/contracts/ipc";
 import { TEAM_MESSAGE_CLIENT_ID_CAPABILITY } from "@openbot/contracts/team-protocol/current";
 import { currentText } from "@openbot/ui/text";
@@ -8,9 +9,9 @@ import type { ChannelsPort } from "../channels/channels-port";
 import { forgetFirstRun } from "../first-morning/first-morning-store";
 import { appendRestoredDraft, EMPTY_DRAFT } from "./composer-draft";
 import type { ConversationController } from "./conversation-controller-context";
-import { composerDraftKey } from "./conversation-keys";
-import type { SendMessageResult } from "./conversation-types";
-import type { PendingSend, PendingSendServer, PendingSendStore } from "./stores/pending-send-store";
+import { composerDraftKey, typedPromptAnswersRequest } from "./conversation-keys";
+import type { ComposerDraft, SendMessageResult } from "./conversation-types";
+import type { PendingSend, PendingSendServer } from "./stores/pending-send-store";
 
 export function pendingSendServer(server: ServerSummary | undefined): PendingSendServer {
   const online = server?.state === "online" && !server.capabilitiesPending;
@@ -57,16 +58,37 @@ export function heldSendsMover(
 function moveHeldSendsToDrafts(
   controller: Pick<
     ConversationController,
-    "pendingSends" | "setDrafts" | "setChannelDrafts" | "editingAgentId" | "editingServerId" | "setEditingDraftBackup"
+    | "pendingSends"
+    | "drafts"
+    | "setDrafts"
+    | "channelDrafts"
+    | "setChannelDrafts"
+    | "editingAgentId"
+    | "editingServerId"
+    | "editingDraftBackup"
+    | "setEditingDraftBackup"
   >,
   serverId: string,
 ): void {
-  for (const send of controller.pendingSends.takeMovable(serverId)) {
-    const editsQueuedMessage =
-      !send.channel &&
-      send.target.agentId === controller.editingAgentId() &&
-      send.target.serverId === controller.editingServerId();
-    if (editsQueuedMessage) {
+  const editsQueuedMessage = (send: PendingSend) =>
+    !send.channel &&
+    send.target.agentId === controller.editingAgentId() &&
+    send.target.serverId === controller.editingServerId();
+  const draftFor = (send: PendingSend): ComposerDraft => {
+    if (editsQueuedMessage(send)) return controller.editingDraftBackup() ?? EMPTY_DRAFT;
+    const drafts = send.channel ? controller.channelDrafts() : controller.drafts();
+    return drafts[composerDraftKey(send.target)] ?? EMPTY_DRAFT;
+  };
+  const merged = new Map<string, ComposerDraft>();
+  const fits = (send: PendingSend) => {
+    const key = JSON.stringify([send.channel, composerDraftKey(send.target)]);
+    const draft = appendRestoredDraft(merged.get(key) ?? draftFor(send), send.draft);
+    if (draft.attachments.length > INPUT_LIMITS.attachments) return false;
+    merged.set(key, draft);
+    return true;
+  };
+  for (const send of controller.pendingSends.takeMovable(serverId, fits)) {
+    if (editsQueuedMessage(send)) {
       controller.setEditingDraftBackup((backup) => ({
         ...backup,
         ...appendRestoredDraft(backup ?? EMPTY_DRAFT, send.draft),
@@ -80,7 +102,7 @@ function moveHeldSendsToDrafts(
 }
 
 export function forgetRemovedServers(
-  pendingSends: Pick<PendingSendStore, "forgetServer" | "keepServers">,
+  { pendingSends, settleTypedPromptAnswers }: Pick<ConversationController, "pendingSends" | "settleTypedPromptAnswers">,
   listed: () => { accountId: string; serverIds: string[]; keep: string[] | null } | null,
 ): void {
   let known: { accountId: string; serverIds: string[] } | null = null;
@@ -90,6 +112,7 @@ export function forgetRemovedServers(
         if (current.serverIds.includes(id)) continue;
         pendingSends.forgetServer(id);
         forgetFirstRun(id);
+        settleTypedPromptAnswers((key) => typedPromptAnswersRequest(key)?.serverId === id);
       }
     if (current?.keep) pendingSends.keepServers(current.accountId, current.keep);
     known = current ?? known;

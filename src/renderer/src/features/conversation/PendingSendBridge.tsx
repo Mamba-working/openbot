@@ -4,14 +4,13 @@ import { channelsPort } from "../channels/channels-port";
 import { useServers } from "../servers/servers-context";
 import { serversPort } from "../servers/servers-port";
 import { useConversation } from "./conversation-context";
-import { useConversationController } from "./conversation-controller-context";
+import { type ConversationController, useConversationController } from "./conversation-controller-context";
 import {
   deliverPendingChannelSend,
   forgetRemovedServers,
   pendingSendAttachmentIds,
   pendingSendServer,
 } from "./pending-send-link";
-import type { PendingSendStore } from "./stores/pending-send-store";
 
 export function PendingSendBridge(): null {
   const { servers } = useServers();
@@ -58,7 +57,9 @@ export function PendingSendBridge(): null {
   return null;
 }
 
-export function createRemovedServerForgetting(pendingSends: PendingSendStore): void {
+export function createRemovedServerForgetting(
+  conversation: Pick<ConversationController, "pendingSends" | "settleTypedPromptAnswers">,
+): void {
   const { servers, serversLoaded, serversLoadFailed } = useServers();
   const { centralAuth } = useAuth();
   const [account, setAccount] = createSignal<{ accountId: string; serverIds: string[] } | null>(null);
@@ -85,7 +86,7 @@ export function createRemovedServerForgetting(pendingSends: PendingSendStore): v
   createEffect(signedInId, (accountId) => void readAccountServers(accountId));
   onCleanup(serversPort().servers.onEvent(() => void readAccountServers(untrack(signedInId))));
 
-  forgetRemovedServers(pendingSends, () => {
+  forgetRemovedServers(conversation, () => {
     const accountId = signedInId();
     if (accountId === null || !serversLoaded() || serversLoadFailed()) return null;
     const serverIds = servers().map((server) => server.id);

@@ -16,7 +16,7 @@ interface SidebarOpenRequestBase {
 
 export type SidebarOpenRequest = SidebarOpenRequestBase &
   (
-    | { kind: "question"; questions: AgentPromptQuestion[] }
+    | { kind: "question"; turnId: string; questions: AgentPromptQuestion[] }
     | { kind: "approval"; approval: AgentApproval }
     | { kind: "takeover" }
   );

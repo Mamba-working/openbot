@@ -7,7 +7,6 @@ import { BILLING_METADATA } from "@openbot/contracts/billing";
 import { CUSTOM_SERVER_METADATA_KIND } from "@openbot/contracts/custom-server-plans";
 import { LICENSE_METADATA } from "@openbot/contracts/license";
 import { Effect, Schema } from "effect";
-import type { AccountAnalyticsEvent } from "../src/server/account-analytics";
 import { createHostedBilling } from "../src/server/hosted-billing";
 import { mailAddressHasher } from "../src/server/mail-guard";
 import { DUE_REMINDERS_SQL, deliverPaymentReminders, PAYMENT_DUE_SQL } from "../src/server/payment-reminders";
@@ -171,7 +170,6 @@ function start(id: SubscriptionId) {
     slowRead: null,
   };
   const messages: Mail[] = [];
-  const events: AccountAnalyticsEvent[] = [];
   const relay: { failure: string | null; calls: number } = { failure: null, calls: 0 };
   const work: Promise<void>[] = [];
   const d1 = sqliteD1(database);
@@ -238,8 +236,7 @@ function start(id: SubscriptionId) {
     live.value = { ...live.value, ...patch };
   };
   const synced = () => deliver("customer.subscription.updated", { id });
-  const tick = () =>
-    Effect.runPromise(deliverPaymentReminders(bindings, { track: (_, event) => events.push(event) }, clock.now));
+  const tick = () => Effect.runPromise(deliverPaymentReminders(bindings, { track: () => {} }, clock.now));
   const tickAt = async (now: number) => {
     clock.now = now;
     await tick();
@@ -281,7 +278,6 @@ function start(id: SubscriptionId) {
     live,
     relay,
     messages,
-    events,
     subjects,
     row,
     due,
@@ -312,7 +308,7 @@ const PRODUCTS: { id: SubscriptionId; name: string; banner: string; details: str
   },
   { id: "sub_configured", name: "custom server", banner: "server", details: ["Plan: Custom", "Storage: ", "$45"] },
   { id: "sub_custom", name: "server plan Studio Max", banner: "server", details: ["Plan: Studio Max", "$45"] },
-  { id: "sub_license", name: "Team license", banner: "license", details: ["7"] },
+  { id: "sub_license", name: "Team license", banner: "license", details: ["License: Team license", "Seats: 7", "$45"] },
 ];
 
 async function eachProductGetsThreeEmails() {
@@ -330,13 +326,12 @@ async function eachProductGetsThreeEmails() {
         first.content.subject.includes(id === "sub_license" ? "license" : name),
       flow.subjects(),
     );
-    if (id !== "sub_license")
-      check(
-        `${id}: the email has the plan, the amount, the next try and one link to fix the payment`,
-        [...details, "Next try: ", PAYMENT_LINK].every((text) => first?.content.text.includes(text)) &&
-          !first?.content.html.includes("Studio <server>"),
-        first?.content.text,
-      );
+    check(
+      `${id}: the email has the plan, the amount, the next try and one link to fix the payment`,
+      [...details, "Next try: ", PAYMENT_LINK].every((text) => first?.content.text.includes(text)) &&
+        !first?.content.html.includes("Studio <server>"),
+      first?.content.text,
+    );
     check(
       `${id}: the owner sees the past-due state and another member does not`,
       (await flow.due(OWNER.id)) === banner && (await flow.due(MEMBER.id)) === "",

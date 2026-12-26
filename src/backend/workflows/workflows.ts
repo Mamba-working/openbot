@@ -1692,6 +1692,19 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
           });
         });
 
+        const latestTryStartedAt = (run: StoredWorkflowRun): string => {
+          const steps = runs.steps(run.id);
+          const retried = steps.findLast((step) =>
+            steps.some(
+              (earlier) =>
+                earlier.nodeId === step.nodeId &&
+                earlier.attempt === step.attempt - 1 &&
+                (earlier.status === "failed" || earlier.status === "stopped"),
+            ),
+          );
+          return retried?.createdAt ?? run.startedAt;
+        };
+
         const noticeFailure = (run: StoredWorkflowRun, status: WorkflowRunEnd["status"], endedAt: Date) => {
           if (status === "stopped" || runs.starterOf(run.id)) return;
           try {
@@ -1700,7 +1713,7 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
               return;
             }
             if (run.source === "manual") {
-              if (endedAt.getTime() - Date.parse(run.startedAt) < MANUAL_FAILURE_NOTICE_MS) return;
+              if (endedAt.getTime() - Date.parse(latestTryStartedAt(run)) < MANUAL_FAILURE_NOTICE_MS) return;
             } else if (!runs.failureNotices.claim(run.workflowId, endedAt)) return;
           } catch (cause) {
             logger.warn("Could not save the notice of a failed workflow.", { cause: String(cause) });

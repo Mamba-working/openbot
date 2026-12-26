@@ -529,8 +529,8 @@ function renderLicensePaymentFailed(input: LicensePaymentFailedEmailInput): Rend
   const action = input.invoiceUrl
     ? "Pay the invoice now. You can use a different card."
     : "Open Billing in the OpenBot settings to pay the invoice.";
-  const buttonLabel = input.invoiceUrl ? "Pay the invoice" : "Open OpenBot";
-  const url = input.invoiceUrl ?? WEB_APP_URL;
+  const buttonLabel = input.invoiceUrl ? "Pay the invoice" : "Open Billing";
+  const url = input.invoiceUrl ?? PAYMENT_URL;
   const footer = "You receive this email because you have an OpenBot license.";
   const rows = licenseRows(input.plan, input.users);
   rows.push(["Amount due", formatAmount(input.amount, input.currency)]);

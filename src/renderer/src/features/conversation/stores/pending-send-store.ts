@@ -64,7 +64,7 @@ export interface PendingSendLink {
   send: (send: PendingSend) => Promise<SendMessageResult | { delivered: true }>;
 }
 
-export type PendingSendSaving = "restore" | "window" | "none";
+export type PendingSendSaving = "restore" | "window";
 
 const PENDING_SEND_QUESTION_AGE_MS = 24 * 60 * 60 * 1000;
 
@@ -169,7 +169,7 @@ function restoredSend(saved: SavedSend): PendingSend {
   };
 }
 
-export function createPendingSendStore(saving: PendingSendSaving = "none") {
+export function createPendingSendStore(saving: PendingSendSaving) {
   const queues = new Map<string, PendingSend[]>();
   const [sends, setSends] = createStore<Record<string, PendingSend[]>>({});
   const deliverers = new Map<string, PendingSendDelivery>();
@@ -186,7 +186,7 @@ export function createPendingSendStore(saving: PendingSendSaving = "none") {
       return;
     }
     const accountId = link?.accountId;
-    if (saving === "none" || !accountId || send.target.serverId === LOCAL_SERVER_ID) return;
+    if (!accountId || send.target.serverId === LOCAL_SERVER_ID) return;
     if (writeSavedSend(savedSend(send, accountId, saving === "window"))) savedIds.add(send.clientMessageId);
   }
 
@@ -595,8 +595,8 @@ export function createPendingSendStore(saving: PendingSendSaving = "none") {
     for (const saved of readSavedSends()) if (goneServer(saved)) deleteSavedSend(saved.clientMessageId);
   }
 
-  function takeMovable(serverId: string): PendingSend[] {
-    return dropRemote((send) => send.target.serverId === serverId && pendingSendMovable(send));
+  function takeMovable(serverId: string, fits: (send: PendingSend) => boolean): PendingSend[] {
+    return dropRemote((send) => send.target.serverId === serverId && pendingSendMovable(send) && fits(send));
   }
 
   function countOn(serverId: string, matches: (send: PendingSend) => boolean): number {
@@ -643,7 +643,6 @@ export function createPendingSendStore(saving: PendingSendSaving = "none") {
     unconfirmAbsent,
     settle,
     connect,
-    resume,
     forgetServer,
     keepServers,
     takeMovable,
