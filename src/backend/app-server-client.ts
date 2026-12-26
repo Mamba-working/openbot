@@ -2344,6 +2344,7 @@ function withoutTurnContextParams(params: unknown): DynamicRecord {
   if (!isRecord(params)) return {};
   const {
     memoryContext: _memories,
+    memoryApp: _memoryApp,
     sectionTeammates: _section,
     savedLogins: _logins,
     turnStyleReminder: _style,

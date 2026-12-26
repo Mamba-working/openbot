@@ -3273,6 +3273,8 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
           ),
         waitServesRequests: (agentId, deliveryIds) => this.#waits.servesDeliveries(agentId, deliveryIds),
         emitToolUsage: (usage) => this.emit("toolUsage", usage),
+        noteMcpCall: (externalThreadId, server, failed) => this.#threads.noteMcpCall(externalThreadId, server, failed),
+        forgetMcpCalls: (externalThreadId) => this.#threads.forgetMcpCalls(externalThreadId),
         turnModel: (agentId, turnId) => this.#drain.modelForTurn(agentId, turnId),
         followProviderModel: (agentId, from, to) => {
           Effect.runFork(
@@ -3544,6 +3546,8 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         {
           pendingSince: (agentId, threadId) => this.#threads.runtimeRefreshPendingSince(agentId, threadId),
           waitsForBackground: (agentId, threadId) => this.#threads.runtimeRefreshWaitsForBackground(agentId, threadId),
+          callsFailUntilReload: (agentId, threadId, config) =>
+            this.#threads.mcpCallsFailUntilRefresh(agentId, threadId, config),
         },
         () => options.mcpAgentAccessReadable?.() ?? true,
       ),
@@ -11453,19 +11457,26 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   ): Effect.fn.Return<QueuedMessageReceipt, AgentLifecycleFailed> {
     if (this.#meet && meetCommand(input)) return yield* this.#meetCommandError();
     return yield* this.#sendMessageOnce(input, undefined, undefined, true).pipe(
-      Effect.mapError((failure) =>
-        failure.operation === ENSURE_MESSAGE_PROVIDER
-          ? new AgentLifecycleFailed({
-              operation: failure.operation,
-              cause: new ProviderUnavailableError(
-                this.#mcp.redact(failure.cause instanceof Error ? failure.cause.message : String(failure.cause)),
-                { cause: failure.cause },
-              ),
-            })
-          : failure,
-      ),
+      Effect.mapError((failure) => {
+        const cause = this.providerUnavailable(failure);
+        return cause ? new AgentLifecycleFailed({ operation: failure.operation, cause }) : failure;
+      }),
     );
   }).bind(this);
+
+  failureReasons(error: unknown): string[] {
+    return failureMessages(error)
+      .filter(Boolean)
+      .map((message) => this.#mcp.redact(message));
+  }
+
+  providerUnavailable(failure: unknown): ProviderUnavailableError | null {
+    if (!(failure instanceof AgentLifecycleFailed) || failure.operation !== ENSURE_MESSAGE_PROVIDER) return null;
+    const { cause } = failure;
+    return new ProviderUnavailableError(this.#mcp.redact(cause instanceof Error ? cause.message : String(cause)), {
+      cause,
+    });
+  }
 
   #noteClosedQuestions(deliveryId: string, threadId: string, titles: readonly string[]): void {
     if (titles.length === 0) return;

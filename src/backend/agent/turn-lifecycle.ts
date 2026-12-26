@@ -236,6 +236,7 @@ import {
 import { fileChangePaths, shellReadPaths, shellWorkFolders, ThreadFileHistory } from "./thread-file-history";
 import {
   cancelledImageRequestFailure,
+  codexMcpCallResult,
   continuesInNewSession,
   isCodexCompactionError,
   isCodexContextOverflow,
@@ -625,6 +626,8 @@ export interface TurnHooks {
   startedRoutineRun(deliveryId: string): boolean;
   routineRunFailureCause?(deliveryId: string, cause: CauseCode): void;
   emitToolUsage(usage: ToolUsageSignal): void;
+  noteMcpCall(externalThreadId: string, server: string, failed: boolean): void;
+  forgetMcpCalls(externalThreadId: string): void;
   turnModel(agentId: string, turnId: string): string | null;
   followProviderModel(agentId: string, from: string, to: string): void;
   turnAccount(agentId: string, turnId: string): RunAccount | undefined;
@@ -1010,7 +1013,10 @@ export class TurnLifecycle {
     this.#mailbox = options.mailbox;
     this.#mailboxSync = options.mailboxSync;
     this.#conversation = options.conversation;
-    this.#conversation.onThreadReleased((threadId) => this.#forgetCodexSession(threadId));
+    this.#conversation.onThreadReleased((threadId) => {
+      this.#forgetCodexSession(threadId);
+      this.#hooks.forgetMcpCalls(threadId);
+    });
     this.#providers = options.providers;
     this.#memories = options.memories;
     this.#instructions = options.instructions;
@@ -3828,6 +3834,8 @@ export class TurnLifecycle {
         if (notification.method === "item/completed" && source.provider === "codex") {
           this.#noteToolView(source, threadId, turnId, item);
           this.soundFiles.note(agentId, item);
+          const mcpCall = codexMcpCallResult(item);
+          if (mcpCall) this.#hooks.noteMcpCall(threadId, mcpCall.server, mcpCall.failed);
         }
         const workspace = this.#store.get(agentId)?.workspacePath;
         if (notification.method === "item/completed" && item.status === "completed" && workspace) {
