@@ -3346,6 +3346,8 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         turnStopped: (agentId, taskId, turnId) =>
           this.#stoppedTurn(agentId, taskId) === turnId ||
           (taskId === null && this.#requestedNewChats.get(agentId)?.by === "self"),
+        endedByPerson: (agentId, taskId, turnId) =>
+          (taskId === null ? this.#stoppedTurns.get(agentId) : this.#tasks.personEndedTurn(taskId)) === turnId,
         modelAnswered: (agentId, threadId, turnId) => this.#resumeRoutinesAfterFirstAnswer(agentId, threadId, turnId),
         userStoppedTask: (taskId, turnId) => this.#tasks.userStoppedTurn(taskId) === turnId,
         newChatRequested: (agentId) => this.#requestedNewChats.has(agentId),
@@ -4044,6 +4046,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       tasks: (agentId) => this.#tasks.snapshot(agentId).tasks,
       pending: this.#attention.pendingAttention(),
       askedAt: (requestId) => this.#attention.requestAskedAt(requestId),
+      needsChat: (requestId) => this.#attention.requestNeedsChat(requestId),
       unread: (task) => this.#reader.readThread(memberId, task.threadId, options).unreadCount > 0,
       latestReply: (agentId, threadId) => database.readConversationRuntime(agentId, threadId).latestMessage,
       turnAttachments: (agentId, threadId, turnId, limit) =>
@@ -11109,7 +11112,10 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const turnId = this.#conversation.loadedExecutionSnapshot(task.threadId)?.activeTurnId;
     if (turnId) {
       const tellsStarter = endedByUser && this.#mailbox.teammateStarter(task.agentId, task.taskId) !== null;
-      this.#tasks.markStopped(task.taskId, turnId, byUser || tellsStarter);
+      this.#tasks.markStopped(task.taskId, turnId, {
+        byUser: byUser || tellsStarter,
+        byPerson: byUser || endedByUser,
+      });
       yield* this.#steerAfterFailedStop(
         task.agentId,
         task.taskId,

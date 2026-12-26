@@ -31,6 +31,7 @@ const OTHER_MODEL = "claude-sonnet-5-5";
 const NOTICE_MS = 600;
 const SLOW_STOP_MS = 800;
 const QUIET_MS = 2_000;
+const ENDED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "interrupted", "cancelled"]);
 const RESETS_AT = Math.floor(Date.now() / 1_000) + 3 * 3_600;
 
 type Mode =
@@ -224,6 +225,11 @@ function openService() {
   };
   const completed = (deliveryId: string) =>
     waitFor("the message to complete", () => statusOf(deliveryId) === "completed");
+  const ended = (deliveryId: string) =>
+    waitFor("the stopped turn to end", () => {
+      const status = statusOf(deliveryId);
+      return status !== undefined && ENDED_STATUSES.has(status);
+    });
   const retry = (agentId: string, turnId: string) =>
     runCauseEffect(agents.retryTurn({ agentId, turnId })).then(
       () => null,
@@ -245,6 +251,7 @@ function openService() {
     create,
     send,
     completed,
+    ended,
     retry,
     chat,
     endReasons,
@@ -342,7 +349,7 @@ async function finishedWorkDoesNotRunAgain(service: Service) {
     { notice, refused, status: service.statusOf(delivery) },
   );
   await runCauseEffect(service.agents.interrupt(agentId, notice.turnId));
-  await waitFor("the stopped turn to end", () => service.statusOf(delivery) !== "running");
+  await service.ended(delivery);
   pass("Stop ends that turn and does not run the message again", turnsOf(name).length === 1, turnsOf(name));
 }
 
@@ -369,7 +376,7 @@ async function stopKeepsTheTurnStopped(service: Service) {
   const delivery = await service.send(agentId, name);
   const notice = await waitFor("the notice", () => service.silent(agentId));
   await runCauseEffect(service.agents.interrupt(agentId, notice.turnId));
-  await waitFor("the stopped turn to end", () => service.statusOf(delivery) !== "running");
+  await service.ended(delivery);
   pass("Stop on the notice ends the turn and does not run it again", turnsOf(name).length === 1, turnsOf(name));
 }
 
@@ -385,7 +392,7 @@ async function stopAfterRetryKeepsTheTurnStopped(service: Service) {
   const statusAtStop = service.statusOf(delivery);
   const stopped = runCauseEffect(service.agents.interrupt(agentId, notice.turnId));
   await Promise.all([retried, stopped]);
-  await waitFor("the stopped turn to end", () => service.statusOf(delivery) !== "running");
+  await service.ended(delivery);
   await service.completed(await service.send(agentId, "case-after-stop"));
   pass(
     "Stop after Retry, while the provider still ends the turn, does not run the message again",

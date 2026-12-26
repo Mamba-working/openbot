@@ -2739,6 +2739,7 @@ function forceExitAfterShutdownDeadline(deadlineMs: number): void {
 }
 
 function exitAfterFailedInstall(): void {
+  if (failedInstallExitStarted) return;
   const restart =
     shutdownInstallsUpdate &&
     !systemSessionEnding &&
@@ -2748,7 +2749,7 @@ function exitAfterFailedInstall(): void {
     !localServerChild
       ? (services?.updater.failedInstallRestart() ?? "none")
       : "none";
-  if (failedInstallExitStarted || restart === "none") {
+  if (restart === "none") {
     exitAfterLogFlush();
     return;
   }

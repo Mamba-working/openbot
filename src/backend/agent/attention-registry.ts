@@ -1523,6 +1523,7 @@ export class AttentionRegistry {
             {
               id: openRequestId(kind, request.agentId, request.requestId),
               askedAt: new Date(askedAt).toISOString(),
+              ...(this.requestNeedsChat(request.requestId) ? { chatOnly: true } : {}),
             },
           ];
     };
@@ -1537,6 +1538,10 @@ export class AttentionRegistry {
     const prompt = this.#prompts.get(requestId);
     if (prompt) return !prompt.keptAfterMessage && prompt.autoAnswer === undefined;
     return this.#approvals.has(requestId) || this.#takeovers.has(requestId);
+  }
+
+  requestNeedsChat(requestId: RequestId): boolean {
+    return this.#prompts.get(requestId)?.uiBlock !== undefined;
   }
 
   requestAskedAt(requestId: RequestId): number | null {

@@ -1958,7 +1958,10 @@ Google account requests also receive the OpenBot version for sign-in compatibili
 
 ## Remote Team API
 
-When the owner publishes OpenBot, the app starts an authenticated Team API on a localhost port. The
+When the owner publishes OpenBot, the app starts an authenticated Team API on a localhost port.
+OpenBot also publishes a computer that was never published, one time and without a question, when the
+account has a phone and no other server. It then shows a notice. To stop it, turn off "Publish this
+server" in Server settings > Members. The
 client and host use a separate OpenBot Signal service to establish WebRTC. Signal carries
 short-lived authentication, SDP, and ICE messages. If the WebRTC data channels are slow to open,
 the client and host can also connect through a WebSocket relay on Signal. Both devices encrypt the

@@ -678,6 +678,7 @@ export interface TurnHooks {
     memoryCommitted: boolean,
   ): Effect.Effect<void>;
   turnStopped(agentId: string, taskId: string | null, turnId: string): boolean;
+  endedByPerson(agentId: string, taskId: string | null, turnId: string): boolean;
   modelAnswered(agentId: string, threadId: string, turnId: string): void;
   userStoppedTask(taskId: string, turnId: string): boolean;
   newChatRequested(agentId: string): boolean;
@@ -1283,9 +1284,10 @@ export class TurnLifecycle {
 
   #keepStopNote(agentId: string, threadId: string, turnId: string, status: string): TurnEndReason | null {
     const stop = this.#openBotStops.get(turnId);
-    if (this.#hooks.turnStopped(agentId, this.#taskForThread(agentId, threadId), turnId)) {
+    const taskId = this.#taskForThread(agentId, threadId);
+    if (this.#hooks.turnStopped(agentId, taskId, turnId)) {
       this.#stopNotes.delete(threadId);
-      return status === "interrupted" ? "user_stop" : null;
+      return status === "interrupted" && this.#hooks.endedByPerson(agentId, taskId, turnId) ? "user_stop" : null;
     }
     if (
       stop !== undefined &&

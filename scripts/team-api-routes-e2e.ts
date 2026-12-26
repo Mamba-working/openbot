@@ -2988,6 +2988,7 @@ const fakeAgents: TeamApiAgents = {
       ],
       updatedAt: "2026-12-03T10:00:00.000Z",
       askedAt: "2026-12-03T10:05:00.000Z",
+      chatOnly: true,
     }));
   },
   pendingPrompts: () => {
@@ -26553,10 +26554,12 @@ try {
     });
     const timedQueue = timed.status === 200 ? decodeAttentionQueueResponse(timed.body) : { items: [] };
     check(
-      "the time of a request goes only to a client that asks for it, and the task time keeps its meaning",
+      "the time of a request and its chat-only mark go only to a client that asks for them, and the task time keeps its meaning",
       timedQueue.items.length === queue.items.length &&
-        timedQueue.items.every((item) => item.askedAt === "2026-12-03T10:05:00.000Z") &&
-        list(field(listed.body, "items")).every((item) => field(item, "askedAt") === undefined) &&
+        timedQueue.items.every((item) => item.askedAt === "2026-12-03T10:05:00.000Z" && item.chatOnly === true) &&
+        list(field(listed.body, "items")).every(
+          (item) => field(item, "askedAt") === undefined && field(item, "chatOnly") === undefined,
+        ) &&
         [...timedQueue.items, ...queue.items].every((item) => item.updatedAt === "2026-12-03T10:00:00.000Z"),
       { timed: summary(timed), items: timedQueue.items.length },
     );

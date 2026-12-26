@@ -46,12 +46,14 @@ describe("open request times at the desktop boundary", () => {
     expect(
       decodeOpenRequestTimes([
         time,
+        { ...time, chatOnly: true },
+        { ...time, chatOnly: "yes" },
         { ...time, askedAt: "soon" },
         { ...time, id: "" },
         { id: "a".repeat(5_000) },
         null,
       ]),
-    ).toEqual([time]);
+    ).toEqual([time, { ...time, chatOnly: true }]);
   });
   it("rejects a value that is not a list", () => {
     for (const invalid of [null, {}, "times"]) expect(() => decodeOpenRequestTimes(invalid)).toThrow();

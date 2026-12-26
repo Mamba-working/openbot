@@ -33,11 +33,15 @@ export async function routeAttentionQueue(
   );
   const items = agents.attentionQueue(shownAgentIds, member.id, markerExclusionsForCapabilities(capabilities));
   return json(200, {
-    items: inFrame(capabilities.has(WORK_RECOVERY_CAPABILITY) ? items : items.map(withoutAskedAt)),
+    items: inFrame(capabilities.has(WORK_RECOVERY_CAPABILITY) ? items : items.map(withoutRequestDetails)),
   });
 }
 
-function withoutAskedAt({ askedAt: _askedAt, ...item }: AttentionQueueItem): AttentionQueueItem {
+function withoutRequestDetails({
+  askedAt: _askedAt,
+  chatOnly: _chatOnly,
+  ...item
+}: AttentionQueueItem): AttentionQueueItem {
   return item;
 }
 

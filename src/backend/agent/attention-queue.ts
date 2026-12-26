@@ -30,6 +30,7 @@ export interface AttentionQueueSources {
     takeovers: readonly BrowserTakeoverRequest[];
   };
   askedAt: (requestId: string | number) => number | null;
+  needsChat: (requestId: string | number) => boolean;
   unread: (task: AgentTask) => boolean;
   latestReply: (agentId: string, threadId: string) => ConversationMessage | null;
   turnAttachments: (agentId: string, threadId: string, turnId: string, limit: number) => ConversationMessage[];
@@ -117,6 +118,7 @@ function waitItem(
     title: string;
     summary: string;
     askedAt: number | null;
+    chatOnly?: boolean;
   },
 ): AttentionQueueItem {
   const task =
@@ -134,6 +136,7 @@ function waitItem(
     pictures: [],
     updatedAt: task?.updatedAt ?? null,
     ...(wait.askedAt === null ? {} : { askedAt: new Date(wait.askedAt).toISOString() }),
+    ...(wait.chatOnly ? { chatOnly: true } : {}),
   };
 }
 
@@ -169,6 +172,7 @@ export function buildAttentionQueue(sources: AttentionQueueSources): AttentionQu
               agentId: prompt.agentId,
               threadId: prompt.threadId,
               askedAt: sources.askedAt(prompt.requestId),
+              chatOnly: sources.needsChat(prompt.requestId),
               ...promptText(prompt),
             }),
           ]

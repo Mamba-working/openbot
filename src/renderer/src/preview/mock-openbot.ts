@@ -4444,7 +4444,8 @@ export function createMockOpenBot(options: MockOpenBotOptions = {}): MockOpenBot
           (runtimeSnapshot?.pendingPrompts ?? []).map((prompt) => ({
             id: openRequestId("question", prompt.agentId, prompt.requestId),
             kind: "question",
-            updatedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+            updatedAt: null,
+            askedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
           })),
         ),
       listPendingPrompts: async () => (runtimeSnapshot ? clone(runtimeSnapshot.pendingPrompts) : []),

@@ -105,7 +105,14 @@ export function createOpenRequests(input: OpenRequestsInput) {
   const times = createOpenRequestTimes(input, () => untimed().map((request) => request.id));
   const items = createMemo(() =>
     untimed()
-      .map((request) => ({ ...request, askedAt: times()[request.id] ?? null }))
+      .map((request) => {
+        const time = times()[request.id];
+        return {
+          ...request,
+          askedAt: time?.askedAt ?? null,
+          answerable: request.answerable && (request.kind !== "question" || (time !== undefined && !time.chatOnly)),
+        };
+      })
       .sort(longestWaitFirst),
   );
   return {
@@ -135,8 +142,8 @@ export function createOpenAnswerDrafts(
 function createOpenRequestTimes(
   input: Pick<OpenRequestsInput, "serverId" | "readTimes">,
   ids: Accessor<string[]>,
-): Accessor<Record<string, string>> {
-  const [times, setTimes] = createSignal<Record<string, string>>({});
+): Accessor<Record<string, OpenRequestTime>> {
+  const [times, setTimes] = createSignal<Record<string, OpenRequestTime>>({});
   let latest = 0;
   onCleanup(() => {
     latest += 1;
@@ -159,7 +166,7 @@ function createOpenRequestTimes(
       if (!next.wanted || !next.serverId) return;
       void input.readTimes(next.serverId).then(
         (listed) => {
-          if (read === latest) setTimes(Object.fromEntries(listed.map((item) => [item.id, item.askedAt])));
+          if (read === latest) setTimes(Object.fromEntries(listed.map((item) => [item.id, item])));
         },
         () => undefined,
       );

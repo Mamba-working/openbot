@@ -1,7 +1,8 @@
 import { INPUT_LIMITS } from "../input-limits";
-import { isDynamicRecord, isNumber, isString } from "../runtime-values";
+import { isBoolean, isDynamicRecord, isNumber, isString } from "../runtime-values";
 import {
   adminRoute,
+  boolean,
   count,
   empty,
   fields,
@@ -49,6 +50,7 @@ export interface AttentionQueueItem {
   pictures: AttentionQueuePicture[];
   updatedAt: string | null;
   askedAt?: string;
+  chatOnly?: boolean;
 }
 
 export interface AttentionQueueSnapshot {
@@ -76,7 +78,7 @@ const item = fields(
     pictures: list(picture, ATTENTION_QUEUE_PICTURE_LIMIT),
     updatedAt: nullable(string(TIME_LIMIT)),
   },
-  { askedAt: string(TIME_LIMIT) },
+  { askedAt: string(TIME_LIMIT), chatOnly: boolean },
 );
 
 export const ATTENTION_QUEUE_CODECS: ReadonlyMap<string, OptionalRouteCodec> = new Map([
@@ -117,7 +119,8 @@ function isAttentionQueueItem(value: unknown): value is AttentionQueueItem {
     value.pictures.length <= ATTENTION_QUEUE_PICTURE_LIMIT &&
     value.pictures.every(isAttentionQueuePicture) &&
     (value.updatedAt === null || boundedText(value.updatedAt, TIME_LIMIT)) &&
-    (value.askedAt === undefined || boundedText(value.askedAt, TIME_LIMIT))
+    (value.askedAt === undefined || boundedText(value.askedAt, TIME_LIMIT)) &&
+    (value.chatOnly === undefined || isBoolean(value.chatOnly))
   );
 }
 
