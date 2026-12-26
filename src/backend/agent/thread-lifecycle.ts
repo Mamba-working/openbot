@@ -155,6 +155,8 @@ interface PendingRuntimeRefresh {
   readonly since: number;
   readonly earlierSince: ReadonlyMap<string, number>;
   readonly sessions: Map<string, ProviderSession>;
+  readonly keepsSessions: boolean;
+  readonly replacedThreads: ReadonlySet<string>;
   readonly lock: Semaphore.Semaphore;
 }
 
@@ -577,7 +579,7 @@ export class ThreadLifecycle {
     this.#toolRepairs.set(key, { at: Date.now() + delay, delay });
   }
 
-  #requestRuntimeRefresh(agent: AgentSummary): void {
+  #requestRuntimeRefresh(agent: AgentSummary, change: "tools" | "tool-runtime" = "tools"): void {
     const sessions = new Map<string, ProviderSession>();
     const database = this.#store.database;
     for (const threadId of database.activeProviderSessionThreads(agent.id)) {
@@ -588,12 +590,28 @@ export class ThreadLifecycle {
     }
     const earlier = this.#pendingRuntimeRefreshes.get(agent.id);
     const earlierSince = new Map<string, number>();
+    const replacedThreads = new Set<string>();
     for (const [threadId, session] of sessions) {
       const since = this.runtimeRefreshPendingSince(agent.id, threadId);
-      if (since !== null && earlier?.sessions.get(threadId)?.id === session.id) earlierSince.set(threadId, since);
+      if (since === null || earlier?.sessions.get(threadId)?.id !== session.id) continue;
+      earlierSince.set(threadId, since);
+      if (!keepsSession(earlier, threadId)) replacedThreads.add(threadId);
     }
     const lock = earlier?.lock ?? Semaphore.makeUnsafe(1);
-    this.#pendingRuntimeRefreshes.set(agent.id, { since: performance.now(), earlierSince, sessions, lock });
+    const keepsSessions = change === "tool-runtime" && (earlier !== undefined || !this.#settingResetWaits(agent));
+    this.#pendingRuntimeRefreshes.set(agent.id, {
+      since: performance.now(),
+      earlierSince,
+      sessions,
+      keepsSessions,
+      replacedThreads,
+      lock,
+    });
+  }
+
+  #settingResetWaits(agent: AgentSummary): boolean {
+    const resets = this.#store.list().find((candidate) => candidate.id === agent.id)?.sessionSettingResets;
+    return resets?.includes(sessionSettingsIdentity(agent)) === true;
   }
 
   threadRuntimeMarks(covers: (agentId: string) => boolean = () => true): Map<string, number> {
@@ -637,6 +655,15 @@ export class ThreadLifecycle {
     for (const agent of this.#store.list()) {
       this.#requestRuntimeRefresh(agent);
       if (timing === "now") this.#mcpRuntimeRefreshes.add(agent.id);
+      yield* this.applyPendingRuntimeRefresh(agent);
+    }
+  }, Effect.uninterruptible).bind(this);
+
+  readonly refreshAfterToolRuntimeReady = Effect.fn("ThreadLifecycle.refreshAfterToolRuntimeReady")(function* (
+    this: ThreadLifecycle,
+  ) {
+    for (const agent of this.#store.list()) {
+      this.#requestRuntimeRefresh(agent, "tool-runtime");
       yield* this.applyPendingRuntimeRefresh(agent);
     }
   }, Effect.uninterruptible).bind(this);
@@ -2362,9 +2389,7 @@ export class ThreadLifecycle {
     agent: AgentSummary,
     startingDeliveryIds: ReadonlySet<string> = new Set(),
   ) {
-    const settingsIdentity = sessionSettingsIdentity(agent);
-    const resets = this.#store.list().find((candidate) => candidate.id === agent.id)?.sessionSettingResets;
-    if (resets?.includes(settingsIdentity) && !this.runtimeRefreshPending(agent.id)) this.#requestRuntimeRefresh(agent);
+    if (this.#settingResetWaits(agent) && !this.runtimeRefreshPending(agent.id)) this.#requestRuntimeRefresh(agent);
     const pending = this.#pendingRuntimeRefreshes.get(agent.id);
     if (pending) yield* pending.lock.withPermit(this.#refreshPendingSessions(agent, pending, startingDeliveryIds));
     yield* this.#reconnectTestedChats(agent, startingDeliveryIds);
@@ -2386,12 +2411,15 @@ export class ThreadLifecycle {
     const reloadProvider = RUNTIME_RELOADED_ON_RESUME.has(agent.provider) ? agent.provider : null;
     const waitsForBackground = reloadProvider !== null && !this.#mcpRuntimeRefreshes.has(agent.id);
     for (const [threadId, session] of pending.sessions) {
+      const keeps = session.provider !== "codex" && keepsSession(pending, threadId);
       const busy =
-        this.#activeTurnOf(agent.id, threadId) || (waitsForBackground && (yield* this.#runsBackgroundWork(threadId)));
+        this.#activeTurnOf(agent.id, threadId) ||
+        (keeps && this.#listsBackgroundWork(session.externalSessionId)) ||
+        ((keeps || waitsForBackground) && (yield* this.#runsBackgroundWork(threadId)));
       if (this.#pendingRuntimeRefreshes.get(agent.id) !== pending) return;
       if (this.#store.database.activeProviderSession(threadId, session.provider)?.id === session.id) {
         if (busy) continue;
-        yield* this.#refreshThreadRuntime(threadId, reloadProvider);
+        yield* this.#refreshThreadRuntime(threadId, keeps ? session.provider : reloadProvider);
       }
       pending.sessions.delete(threadId);
     }
@@ -2401,6 +2429,11 @@ export class ThreadLifecycle {
       this.#store.clearSessionSettingReset(agent.id, sessionSettingsIdentity(agent));
     }
   });
+
+  #listsBackgroundWork(externalThreadId: string): boolean {
+    const client = this.#conversation.openClientFor(externalThreadId);
+    return client?.backgroundWorkThreads?.().includes(externalThreadId) === true;
+  }
 
   readonly runsBackgroundWorkIn = Effect.fn("ThreadLifecycle.runsBackgroundWorkIn")(function* (
     this: ThreadLifecycle,
@@ -2468,6 +2501,7 @@ export class ThreadLifecycle {
     if (reloadProvider && sessions.length > 0 && sessions.every((one) => one.provider === reloadProvider)) {
       for (const session of sessions) {
         yield* this.#releaseProviderSession(session.externalSessionId, undefined, true);
+        if (!RUNTIME_RELOADED_ON_RESUME.has(session.provider)) this.#hooks.endThreadWork(session.externalSessionId);
         this.#conversation.unloadThread(session.externalSessionId);
       }
       return;
@@ -2680,6 +2714,10 @@ function approvalRevoked(session: CodexToolApprovals, current: CodexToolApproval
       ),
     )
   );
+}
+
+function keepsSession(refresh: PendingRuntimeRefresh, threadId: string): boolean {
+  return refresh.keepsSessions && !refresh.replacedThreads.has(threadId);
 }
 
 function instructionsFixedAtStart(client: AgentClient): boolean {
