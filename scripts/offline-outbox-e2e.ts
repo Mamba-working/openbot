@@ -187,7 +187,7 @@ const {
 }: {
   firstMorningTask(source: {
     messages: readonly { author: string; body: string }[];
-    setupTask?: string;
+    setupTask?: string | undefined;
     ignored: readonly string[];
     isOwnSender(memberId: string): boolean;
   }): { task: string; title: string } | undefined;
