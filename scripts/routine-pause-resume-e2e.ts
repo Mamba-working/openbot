@@ -163,8 +163,8 @@ async function settleScheduled(
   setSystemTime(outcome === "test" ? new Date(next.getTime() - 60_000) : next);
   if (outcome === "test") await runCauseEffect(scheduler.test({ agentId, routineId: id }));
   else await pass(next);
-  const run = runs.listRuns(agentId, id, 1)[0];
-  assert.ok(run?.deliveryId && run.status === "queued");
+  const run = runs.listRuns(agentId, id, 50).find(({ status }) => status === "queued");
+  assert.ok(run?.deliveryId);
   const status = outcome === "test" ? "failed" : outcome === "reported" ? "completed" : outcome;
   const error = status === "failed" ? "Provider error." : outcome === "reported" ? "Task failed." : null;
   if (cause) scheduler.noteFailureCause(run.deliveryId, cause);
@@ -806,6 +806,37 @@ try {
     assert.equal(pausedEvents().length, 0);
     return { hold };
   });
+
+  for (const repair of ["restart", "clock check"] as const)
+    await step(`Failures under a wrong future clock end with the correction: ${repair}`, async () => {
+      const folder = join(root, `wrong-clock-${repair.replace(" ", "-")}`);
+      setSystemTime(at("08:01"));
+      await reopen(folder);
+      const id = createEvery("Report under a wrong clock", 5);
+      const wrong = new Date(at("08:01").getTime() + 30 * 86_400_000);
+      setSystemTime(wrong);
+      current().scheduler.skipMissed(wrong);
+      for (let run = 0; run < 3; run++) await settleScheduled(id, "failed", "billing", 5);
+      assert.equal(routine(id).failureHold?.state, "slowed");
+      const corrected = at("08:32");
+      setSystemTime(corrected);
+      assert.equal(
+        routine(id).failureHold?.nextAt,
+        routine(id).trigger.nextRunAt,
+        "The wait of a wrong clock moved the next run.",
+      );
+      if (repair === "restart") {
+        await reopen(folder);
+        current().scheduler.skipMissed(corrected);
+      } else current().scheduler.clockMovedBack(corrected);
+      assert.equal(routine(id).failureHold, undefined, "The wait of a wrong clock stayed.");
+      const nextRunAt = routine(id).trigger.nextRunAt;
+      assert.ok(Date.parse(nextRunAt) - corrected.getTime() <= 5 * 60_000, `The next run is at ${nextRunAt}.`);
+      const { failures } = await failUntilPaused(id, "billing", 5);
+      assert.ok(failures > 3, "The failures of a wrong clock paused the routine.");
+      assert.deepEqual(current().errors, []);
+      return { nextRunAt, failures };
+    });
 
   await step("A slow schedule is never made faster, and another model ends the wait", async () => {
     setSystemTime(at("08:01"));

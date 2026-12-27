@@ -872,12 +872,10 @@ export class UsageLimitGate {
       this.#moveUpHolds.delete(key);
       if (endsOwnHold) this.#moveUpHolds.delete(holdKey);
       if (endsOwnHold && this.#movesUp.get(agentId)?.key === key) this.#movesUp.delete(agentId);
-      if (this.#recovery.proven(key)) yield* this.#hooks.released({ provider, accountId, model: model ?? agent.model });
-      const limit = this.#limits.get(key);
-      if (limit) {
-        yield* this.#provenShared(limit, turnStartedAt);
-        yield* this.#release(key);
-      }
+      const proven = { provider, accountId, model: model ?? agent.model };
+      if (this.#recovery.proven(key)) yield* this.#hooks.released(proven);
+      yield* this.#provenShared(proven, turnStartedAt);
+      yield* this.#release(key);
       if (this.#failures.has(key)) yield* this.#releaseFailure(key);
       if (turnStartedAt === null || turnStartedAt >= (this.#removals.get(key)?.failedAt ?? 0))
         yield* this.#releaseRemoval(key);
@@ -1007,7 +1005,7 @@ export class UsageLimitGate {
     turnStartedAt: number | null,
   ) {
     for (const { key, model } of this.#sharedKeys(limit)) {
-      if (this.#recovery.startedBefore(key, turnStartedAt)) continue;
+      if (!this.#recovery.needsProof(key) || this.#recovery.startedBefore(key, turnStartedAt)) continue;
       if (this.#recovery.proven(key) && !this.#limits.has(key))
         yield* this.#hooks.released({ provider: limit.provider, accountId: limit.accountId, model });
     }

@@ -138,10 +138,22 @@ export function withoutIdleHold(streak: RoutineFailureStreak, nextRunAt: string)
   return delaysRun ? streak : { ...streak, holdUntil: null };
 }
 
+export function heldUntil({ holdUntil }: RoutineFailureStreak, now: Date): string | null {
+  return holdUntil !== null && Date.parse(holdUntil) - now.getTime() <= LONGEST_HOLD ? holdUntil : null;
+}
+
 export function holdsRoutine(streak: RoutineFailureStreak, now: Date): boolean {
-  if (streak.pausedAt !== null || streak.holdUntil === null) return false;
-  const left = Date.parse(streak.holdUntil) - now.getTime();
-  return left > 0 && left <= LONGEST_HOLD;
+  const until = streak.pausedAt === null ? heldUntil(streak, now) : null;
+  return until !== null && Date.parse(until) > now.getTime();
+}
+
+export function aheadOfClock(streak: RoutineFailureStreak, now: Date): boolean {
+  if (streak.pausedAt !== null) return false;
+  const isAhead = (time: string | null) => time !== null && Date.parse(time) > now.getTime();
+  return (
+    [streak.countedRunAt, streak.firstAt, streak.kindSince].some(isAhead) ||
+    (streak.holdUntil !== null && heldUntil(streak, now) === null)
+  );
 }
 
 function streakKey(routineId: string): string {

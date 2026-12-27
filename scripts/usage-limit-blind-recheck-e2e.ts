@@ -105,6 +105,7 @@ let usage: AccountUsage = weekly(0);
 const readTimes: number[] = [];
 let sharedModels: string[] = [];
 const notWaiting = new Set<string>();
+const released: string[] = [];
 const announced: Extract<AgentEvent, { type: "usage-limit-reached" }>[] = [];
 const gate = new UsageLimitGate({
   store: new TestAgentStore(join(root, "user-data"), join(root, "home"), database),
@@ -121,7 +122,7 @@ const gate = new UsageLimitGate({
       }),
     held: () => Effect.void,
     waits: (agentId) => !notWaiting.has(agentId),
-    released: () => Effect.void,
+    released: ({ model }) => Effect.sync(() => void released.push(model)),
     signInCoversAccount: () => false,
     readsUsage: () => true,
     offeredNoMore: () => {},
@@ -274,6 +275,21 @@ try {
   report.cases.push({
     name: "a shared limit is announced for the agent that waits on the other model",
     details: { sharedAnnouncement, lateAnnouncement },
+    passed: true,
+  });
+
+  await refused();
+  await advanceUntil(() => !limited().includes(true), 6 * 24 * 60 * MINUTE);
+  assert.deepEqual(limited(), [false, false], "The timer did not end the shared limit.");
+  assert.deepEqual(confirmed(), [false, false], "A timer proves no model.");
+  released.length = 0;
+  now += MINUTE;
+  await Effect.runPromise(gate.completed(agent.id, firstModel, undefined, now));
+  assert.deepEqual(released.toSorted(), sharedModels, "The agents that left the other model got no return.");
+  assert.deepEqual(confirmed(), [true, true], "A turn after the timer did not prove both models.");
+  report.cases.push({
+    name: "a turn after the timer ended a shared limit proves the models that share it",
+    details: { released },
     passed: true,
   });
   report.passed = true;

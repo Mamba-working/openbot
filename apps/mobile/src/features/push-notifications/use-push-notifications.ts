@@ -107,7 +107,7 @@ export function usePushNotifications({
   const unreadable = useText().t("mobile.app.notification.unreadable");
   const [token, setToken] = useState<string | null>(null);
   const [secret, setSecret] = useState<Uint8Array | null>(null);
-  const registered = useRef(new Map<string, { key: string; removed: boolean; threads: boolean | null }>());
+  const registered = useRef(new Map<string, { key: string; threads: boolean | null }>());
   const postRef = useRef(post);
   postRef.current = post;
   const readInbox = useEffectEvent((key: Uint8Array) => {
@@ -249,7 +249,7 @@ export function usePushNotifications({
       const sendRegistration = last?.key !== key;
       const replies = threads !== null && last?.threads !== threads ? threads : null;
       if (!sendRegistration && replies === null) continue;
-      registered.current.set(server.id, { key, removed: registration === null, threads });
+      registered.current.set(server.id, { key, threads });
       const serverId = server.id;
       enqueue(serverId, async () => {
         try {

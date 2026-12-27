@@ -77,7 +77,9 @@ import { historyExcerpt } from "./handoff-history";
 import { type OpenBotToolResponse, openBotToolFailure, openBotToolResult } from "./openbot-tool-result";
 import { RoutineCards, type RoutineProviderFailure } from "./routine-cards";
 import {
+  aheadOfClock,
   fixedByOtherModel,
+  heldUntil,
   holdsRoutine,
   nextFailureStreak,
   pausesRoutine,
@@ -421,9 +423,10 @@ export class RoutineScheduler implements RoutineDueSource {
     const holds = new Map<string, RoutineFailureHold>();
     if (routines.length === 0) return holds;
     const streaks = this.#streaks.ofEach(routines);
+    const now = new Date();
     for (const routine of routines) {
       const streak = streaks.get(routine.id);
-      const hold = streak && failureHoldOf(routine, streak);
+      const hold = streak && failureHoldOf(routine, streak, now);
       if (hold) holds.set(routine.id, hold);
     }
     return holds;
@@ -749,10 +752,26 @@ export class RoutineScheduler implements RoutineDueSource {
   skipMissed(now: Date, held?: RoutineHoldWindow, closedPeriod?: ClosedPeriod): void {
     for (const run of this.#routines.pendingRuns()) this.#leftoverRunIds.add(run.id);
     this.#routines.skipMissed(now, held, closedPeriod);
+    this.#clearStreaksAhead(now);
   }
 
   clockMovedBack(now: Date): void {
-    for (const agentId of this.#routines.recheckAfterClockMovedBack(now)) this.stateChanged(agentId);
+    const changedAgents = new Set(this.#routines.recheckAfterClockMovedBack(now));
+    for (const agentId of this.#clearStreaksAhead(now)) changedAgents.add(agentId);
+    for (const agentId of changedAgents) this.stateChanged(agentId);
+  }
+
+  #clearStreaksAhead(now: Date): string[] {
+    return this.#hooks.listAgents().flatMap(({ id: agentId }) => {
+      const cleared = this.#failureStep(agentId, () => {
+        const ahead = [...this.#streaks.ofEach(this.#routines.list(agentId))].filter(([, streak]) =>
+          aheadOfClock(streak, now),
+        );
+        for (const [routineId] of ahead) this.#streaks.clear(routineId);
+        return ahead.length > 0;
+      });
+      return cleared ? [agentId] : [];
+    });
   }
 
   pauseForAgentsHiddenBeforeWork(): number {
@@ -2739,13 +2758,13 @@ function withFailureHold<Record extends { id: string }>(
   return failureHold ? { ...routine, failureHold } : routine;
 }
 
-function failureHoldOf(routine: HeldRoutine, streak: RoutineFailureStreak): RoutineFailureHold | null {
+function failureHoldOf(routine: HeldRoutine, streak: RoutineFailureStreak, now: Date): RoutineFailureHold | null {
   const { trigger, timezone } = routine;
   if (routine.ended || !("schedule" in trigger)) return null;
   const shown = { kind: streak.kind, failures: streak.count };
   if (streak.pausedAt !== null) return routine.active ? null : { state: "paused", ...shown, nextAt: null };
   if (!routine.active || !slowsRoutine(streak)) return null;
-  const { holdUntil } = streak;
+  const holdUntil = heldUntil(streak, now);
   const nextAt =
     holdUntil === null || trigger.nextRunAt >= holdUntil
       ? trigger.nextRunAt
