@@ -643,6 +643,7 @@ interface AcpThread {
   promptUnconfirmed: boolean;
   backgroundReplay: Deferred.Deferred<void> | null;
   bookedTotals: AcpSessionTotals | null;
+  lastBookedRequestAt: number | null;
   workHold: { since: number; changedAt: number; commands: Map<string, HeldCommand> } | null;
   endedCommandOrigins: string[];
   ownWork: Map<string, AcpOwnWorkItem>;
@@ -862,6 +863,8 @@ interface AcpStoredTurnUsage {
   readonly usage: DynamicRecord;
   readonly replyTokens: number;
   readonly sessionCost: number | null;
+  readonly lastRequestAt: number;
+  readonly subagentUsage: readonly object[];
 }
 
 export type JudgeUnfinishedReply = (
@@ -3326,6 +3329,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
               promptUnconfirmed: false,
               backgroundReplay: null,
               bookedTotals: null,
+              lastBookedRequestAt: null,
               workHold: null,
               endedCommandOrigins: [],
               ownWork: new Map(),
@@ -4712,8 +4716,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
       return;
     }
     const stored = this.#storedTurnUsage(thread, turn);
+    if (!stored) thread.lastBookedRequestAt = Date.now();
     const sameReply = stored !== null && stored.replyTokens === response.usage?.totalTokens;
-    this.#emitUsage(thread, turn, sameReply ? stored.usage : usage, turn.reportedCost);
+    const cost = Math.max(turn.reportedCost ?? 0, stored?.sessionCost ?? 0) || turn.reportedCost;
+    this.#emitUsage(thread, turn, sameReply ? stored.usage : usage, cost, null, stored?.subagentUsage);
   }
 
   #estimateContext(thread: AcpThread, turn: AcpTurn, { usage }: PromptResponse): void {
@@ -4739,13 +4745,16 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
   }
 
   #storedTurnUsage(thread: AcpThread, turn: AcpTurn): AcpStoredTurnUsage | null {
-    const since = turn.usageReportedAt === null ? Math.floor(turn.startedAt * 1_000) : turn.usageReportedAt + 1;
-    return this.options.storedTurnUsage?.(thread.id, since) ?? null;
+    const unbooked = turn.unprompted ? thread.lastBookedRequestAt : turn.usageReportedAt;
+    const since = unbooked === null ? Math.floor(turn.startedAt * 1_000) : unbooked + 1;
+    const stored = this.options.storedTurnUsage?.(thread.id, since) ?? null;
+    if (stored) thread.lastBookedRequestAt = stored.lastRequestAt;
+    return stored;
   }
 
   #reportStoredTurnUsage(thread: AcpThread, turn: AcpTurn): void {
     const stored = this.#storedTurnUsage(thread, turn);
-    if (stored) this.#emitUsage(thread, turn, stored.usage, stored.sessionCost);
+    if (stored) this.#emitUsage(thread, turn, stored.usage, stored.sessionCost, null, stored.subagentUsage);
   }
 
   #emitUsage(
@@ -4754,9 +4763,10 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     usage: DynamicRecord | AcpSessionTotals | NonNullable<PromptResponse["usage"]>,
     cost: number | null,
     previousUsage: AcpSessionTotals | null = null,
+    storedSubagentUsage: readonly object[] = [],
   ): void {
     turn.usageReportedAt = Date.now();
-    const subagentUsage = this.#flavor.subagentUsage?.(this.options.argv, thread.id) ?? [];
+    const subagentUsage = this.#flavor.subagentUsage?.(this.options.argv, thread.id) ?? storedSubagentUsage;
     this.emit("notification", {
       method: "openbot/usage",
       params: {
@@ -5994,10 +6004,18 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
         turn.providerError = sourceText("error.provider.acpSignInLost", { provider: this.#label });
         return;
       }
-      if (this.#flavor.planUsedUpChunk?.test(update.content.text)) {
+      const paymentNeeded = this.#flavor.paymentNeededChunk?.test(update.content.text) === true;
+      if (paymentNeeded || this.#flavor.planUsedUpChunk?.test(update.content.text)) {
+        logger.warn("An ACP agent sent a plan or payment notice as its answer.", {
+          provider: this.provider,
+          message: this.#redact(update.content.text.trim()),
+        });
         turn.receivedOutput = true;
         turn.failureCause = "usage_limit";
-        turn.providerError = sourceText("error.provider.acpPlanUsedUp", { provider: this.#label });
+        turn.providerError = sourceText(
+          paymentNeeded ? "error.provider.acpPaymentNeeded" : "error.provider.acpPlanUsedUp",
+          { provider: this.#label },
+        );
         return;
       }
       if (this.#flavor.connectionLostChunk?.test(update.content.text)) {
@@ -7667,7 +7685,7 @@ export class AcpAgentClient extends EventEmitter<ClientEvents> {
     const failureReport = status === "failed" && this.#flavor.failureReport?.test(answer) === true;
     this.#completeMessage(thread, turn, "final_answer", failureReport ? { failureReport } : {});
     this.#answerWithWaitText(thread, turn, status);
-    if (status === "failed") this.#reportStoredTurnUsage(thread, turn);
+    if (status === "failed" || turn.unprompted) this.#reportStoredTurnUsage(thread, turn);
     if (status === "failed" && error) {
       const detail = this.#redact(failureText(error));
       if (this.#flavor.notReadyAtStart?.(error))
