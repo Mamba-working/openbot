@@ -552,6 +552,24 @@ const routineWaitMs = Date.now() - routineFrom;
 assert.ok(routineWaitMs >= ROUTINE_WAIT_MS, `The routine delayed the install for only ${routineWaitMs} ms.`);
 await frequentApp.close();
 
+const waitingRelease = desktopSurroundings({
+  routineDueMaximumWaitMs: ROUTINE_WAIT_MS,
+  findReleaseRefusal: () => Effect.succeed("too_new"),
+});
+const waitingReleaseApp = desktopApp(waitingRelease);
+const refusedFrom = Date.now();
+await until("a refused release past the routine limit", () => Date.now() - refusedFrom > 2 * ROUTINE_WAIT_MS);
+const laterRoutineFrom = Date.now();
+waitingRelease.nextRoutineDueAt = everyThreeMinutes;
+waitingRelease.findReleaseRefusal = () => Effect.succeed(null);
+await until("the install after the later routine", () => waitingReleaseApp.updater.installs === 1);
+const laterRoutineWaitMs = Date.now() - laterRoutineFrom;
+assert.ok(
+  laterRoutineWaitMs >= ROUTINE_WAIT_MS,
+  `After a refused release, the routine delayed the install for only ${laterRoutineWaitMs} ms.`,
+);
+await waitingReleaseApp.close();
+
 const lateInput = desktopSurroundings();
 const inputDuringStage = desktopApp(lateInput);
 let finishDesktopStage = () => {};
@@ -764,6 +782,7 @@ const report = {
     ),
     blockers: blockerResults,
     frequentRoutine: { limitMs: ROUTINE_WAIT_MS, installedAfterMs: routineWaitMs },
+    routineAfterRefusedRelease: { limitMs: ROUTINE_WAIT_MS, installedAfterMs: laterRoutineWaitMs },
     refusals: refusedResults,
     startStates,
     failedInstall: { installs: failing.updater.installs, installsAfterRestart: afterFailure.updater.installs },

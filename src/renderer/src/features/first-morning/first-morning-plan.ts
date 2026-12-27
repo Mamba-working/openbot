@@ -120,8 +120,8 @@ function wordCount(text: string) {
   return words;
 }
 
-function usableTask(text: string): boolean {
-  return text.length <= MAX_TASK_LENGTH && wordCount(text) >= MIN_TASK_WORDS;
+function sentFromSetup(text: string, setupTask: string): boolean {
+  return text === setupTask || text.startsWith(`${setupTask}\n\n`);
 }
 
 function asksBack(text: string): boolean {
@@ -159,14 +159,15 @@ export function firstMorningTask({
   for (const message of messages) {
     if (usefulReply(message)) {
       if (hasRequest) return exchangeTask(asked);
+      asked.length = 0;
       continue;
     }
     if (message.author !== "you" || message.routine) continue;
     if (message.senderMember && !isOwnSender(message.senderMember.id)) continue;
     const text = message.body.trim();
-    if (setupTask && usableTask(setupTask) && text.startsWith(setupTask)) {
+    if (setupTask && sentFromSetup(text, setupTask)) {
       asked.splice(0, asked.length, setupTask);
-      hasRequest = true;
+      hasRequest = wordCount(setupTask) >= MIN_TASK_WORDS;
     } else if (text !== "" && !ignored.includes(text) && (hasRequest || wordCount(text) >= MIN_TASK_WORDS)) {
       asked.push(text);
       hasRequest = true;

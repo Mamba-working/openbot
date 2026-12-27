@@ -91,6 +91,7 @@ import {
   ticketSigner,
   waitForSignalReady,
 } from "./signal-e2e-support";
+import { maskedTextFrame } from "./websocket-frames";
 
 const ROOT = resolve(import.meta.dirname, "..");
 const OUT = resolve(ROOT, ".openbot-build/signal-security-e2e");
@@ -600,16 +601,6 @@ async function watchBody(
 
 const allFrames: string[] = [];
 const connect = (url: string) => connectSignalPeer(url, WAIT_MS, (frame) => allFrames.push(frame));
-
-function maskedTextFrame(text: string): Buffer {
-  const payload = Buffer.from(text);
-  const mask = randomBytes(4);
-  const header = Buffer.alloc(4);
-  header[0] = 0x81;
-  header[1] = 0x80 | 126;
-  header.writeUInt16BE(payload.length, 2);
-  return Buffer.concat([header, mask, payload.map((byte, index) => byte ^ (mask[index % 4] ?? 0))]);
-}
 
 async function connectSilentHost(port: number, token: string) {
   const socket = connectNet(port, "127.0.0.1");

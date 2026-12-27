@@ -176,12 +176,6 @@ async function settleScheduled(
   return run.deliveryId;
 }
 
-async function freshFixture(folder: string): Promise<void> {
-  fixture?.close();
-  fixture = undefined;
-  fixture = await openFixture(join(root, folder));
-}
-
 function createEvery(name: string, minutes: number): string {
   return current().scheduler.create(
     parseCreateRoutine({
@@ -611,7 +605,7 @@ try {
 
   await step("Sign-in failures slow a frequent routine step by step, then pause it with one alert", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("sign-in");
+    await reopen(join(root, "sign-in"));
     const id = createEvery("Report test-private-value", 5);
     const { failures, gaps, days } = await failUntilPaused(id, "authentication", 5);
     assert.deepEqual(gaps, [5, 5, 30, 60, 120, 240, 480, 720], "The wait grows and never passes its cap.");
@@ -643,7 +637,7 @@ try {
     await pass(new Date(Date.now() + 3 * 86_400_000));
     assert.equal(pausedEvents().length, 1);
 
-    await freshFixture("sign-in");
+    await reopen(join(root, "sign-in"));
     assert.deepEqual(routine(id).failureHold, paused.failureHold, "The reason stays after a restart.");
     assert.equal(current().pauseNotices().length, 1);
     current().scheduler.resumeFixed(current().agentId, { provider: "claude", accountId: null });
@@ -665,7 +659,7 @@ try {
 
   await step("Only a sign-in on the account that failed ends the wait or the pause of a routine", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("sign-in-account");
+    await reopen(join(root, "sign-in-account"));
     const own = { provider: "codex", accountId: null } as const;
     const second = { provider: "codex", accountId: "second-account" } as const;
     const signIn = (account: typeof own | typeof second) => {
@@ -682,7 +676,7 @@ try {
     signIn(second);
     assert.notDeepEqual(routine(id).failureHold, hold, "A sign-in on the failed account did not end the wait.");
 
-    await freshFixture("sign-in-account-paused");
+    await reopen(join(root, "sign-in-account-paused"));
     Object.assign(current().runsOn, second);
     const pausedId = createEvery("Paused second account report", 1_440);
     await failUntilPaused(pausedId, "authentication", 1_440);
@@ -692,7 +686,7 @@ try {
     signIn(second);
     assert.equal(routine(pausedId).active, true, "A sign-in on the failed account did not turn the routine on.");
 
-    await freshFixture("sign-in-account-earlier-record");
+    await reopen(join(root, "sign-in-account-earlier-record"));
     const savedBefore = createEvery("Report with an earlier record", 1_440);
     await failUntilPaused(savedBefore, "authentication", 1_440);
     const key = `routine:failure-streak:${savedBefore}`;
@@ -724,7 +718,7 @@ try {
 
   await step("Failed retries of one scheduled run count as one failure", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("retried-run");
+    await reopen(join(root, "retried-run"));
     const { agentId, mailbox, scheduler } = current();
     const id = createEvery("Retried report", 5);
     const failRetry = async (deliveryId: string, turnId: string, cause: CauseCode) => {
@@ -761,7 +755,7 @@ try {
 
   await step("Failures of a daily routine do not say that it runs less often", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("daily-failures");
+    await reopen(join(root, "daily-failures"));
     const id = createEvery("Daily failing report", 1_440);
     for (let run = 0; run < 3; run++) await settleScheduled(id, "failed", "provider_unavailable", 1_440);
     assert.equal(routine(id).active, true);
@@ -774,7 +768,7 @@ try {
 
   await step("The deletion of an agent deletes the failure records of its routines", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("deleted-agent");
+    await reopen(join(root, "deleted-agent"));
     const id = createEvery("Report of a deleted agent", 5);
     for (let run = 0; run < 3; run++) await settleScheduled(id, "failed", "authentication", 5);
     const key = `routine:failure-streak:${id}`;
@@ -788,13 +782,13 @@ try {
 
   await step("A restart keeps the slow rate, and a success ends it", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("restart");
+    await reopen(join(root, "restart"));
     const id = createEvery("Slow report", 5);
     for (let run = 0; run < 4; run++) await settleScheduled(id, "failed", "billing", 5);
     const hold = routine(id).failureHold;
     assert.equal(hold?.state, "slowed");
     assert.equal(Date.parse(hold.nextAt ?? "") - Date.now(), 60 * 60_000);
-    await freshFixture("restart");
+    await reopen(join(root, "restart"));
     assert.deepEqual(routine(id).failureHold, hold);
     await runCauseEffect(current().scheduler.test({ agentId: current().agentId, routineId: id }));
     const manual = current()
@@ -815,7 +809,7 @@ try {
 
   await step("A slow schedule is never made faster, and another model ends the wait", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("daily");
+    await reopen(join(root, "daily"));
     const id = createEvery("Daily report", 1_440);
     const { failures, gaps, days } = await failUntilPaused(id, "model_not_found", 1_440);
     assert.deepEqual([failures, gaps, days], [3, [1_440, 1_440], 2]);
@@ -832,7 +826,7 @@ try {
 
   await step("Network failures and usage limits do not pause a good routine early", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("temporary");
+    await reopen(join(root, "temporary"));
     const id = createEvery("Network report", 5);
     for (let run = 0; run < 12; run++) await settleScheduled(id, "failed", "network", 5);
     assert.equal(routine(id).active, true);
@@ -855,7 +849,7 @@ try {
 
   await step("An agent that reports failures gets the longest time before the pause", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("reported");
+    await reopen(join(root, "reported"));
     const id = createEvery("Reported failures", 360);
     let count = 0;
     while (routine(id).active) {
@@ -870,7 +864,7 @@ try {
 
   await step("A routine that the store cannot save does not run in a loop", async () => {
     setSystemTime(at("08:01"));
-    await freshFixture("broken");
+    await reopen(join(root, "broken"));
     const id = createEvery("Broken report", 5);
     const healthy = createEvery("Healthy report", 5);
     current().database.connection.exec(

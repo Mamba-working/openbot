@@ -674,6 +674,15 @@ const cases: { name: string; run: () => Promise<void> }[] = [
         task: request,
         title: request,
       });
+      const short = "Draft invoices";
+      const starter = you(`${short}\n\nAsk me the two or three things you need to know. Then show me a first result.`);
+      const details = "For the three customers of this week";
+      assert.equal(found([starter, answer], short), undefined);
+      assert.deepEqual(found([starter, agent("For which customers?"), you(details), answer], short), {
+        task: `${short}\n\n${details}`,
+        title: details,
+      });
+      assert.deepEqual(found([starter, answer, you(request), answer], short), { task: request, title: request });
       assert.equal(found([you(request)]), undefined);
     },
   },

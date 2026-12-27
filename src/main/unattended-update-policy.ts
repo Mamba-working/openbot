@@ -111,8 +111,9 @@ export function createUnattendedInstallPolicy(surroundings: UnattendedInstallSur
     waitingFor: () => {
       const now = Date.now();
       const reasons = describeAttendedUse(surroundings, now);
-      const mayWaitForRoutine = routineWait.permits(now, reasons.length > 0);
-      if (mayWaitForRoutine && isRoutineDueSoon(surroundings, now)) reasons.push("routine-due");
+      const dueSoon = isRoutineDueSoon(surroundings, now);
+      const mayWaitForRoutine = routineWait.permits(now, dueSoon && reasons.length === 0);
+      if (dueSoon && mayWaitForRoutine) reasons.push("routine-due");
       return reasons;
     },
     findRefusal: (required) =>
@@ -142,10 +143,10 @@ function createRoutineWait(maximumMs: number) {
   let startedAt: number | null = null;
   let askedAt = 0;
   return {
-    permits: (now: number, waitsForMore: boolean): boolean => {
+    permits: (now: number, waitsOnlyForRoutine: boolean): boolean => {
       const askedRecently = now - askedAt < maximumMs;
       askedAt = now;
-      startedAt = waitsForMore ? null : askedRecently ? (startedAt ?? now) : now;
+      startedAt = !waitsOnlyForRoutine ? null : askedRecently ? (startedAt ?? now) : now;
       return startedAt === null || now - startedAt < maximumMs;
     },
   };
