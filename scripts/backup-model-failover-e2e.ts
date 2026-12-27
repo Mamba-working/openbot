@@ -1048,6 +1048,8 @@ const customAgentCredentials = {
   ],
 };
 
+const FIXTURE_AGENT_LIMIT = 500;
+
 function startService(
   providerAccounts?: InstanceType<typeof ProviderAccountStore>,
   extraProvider: "acp" | "muse" | null = null,
@@ -1055,7 +1057,7 @@ function startService(
   const customAgent = extraProvider === "acp";
   const providers = ["claude", "codex", "grok", "antigravity", ...(extraProvider ? [extraProvider] : [])];
   let museStarted = false;
-  const store = new AgentStore(userData, home, database);
+  const store = new AgentStore(userData, home, database, undefined, undefined, () => FIXTURE_AGENT_LIMIT);
   const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
   const service = new AgentService({
     store,
