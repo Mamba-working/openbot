@@ -261,18 +261,20 @@ export class WorkflowRunStore {
     return row ? agentRunStarter(requiredStringColumn(row, "idempotency_key")) : null;
   }
 
-  runsInRequest(agentId: string, requestTurnId: string): number {
+  requestRunIds(agentId: string, requestTurnId: string): string[] {
     return databaseRows(
       this.#database.connection
         .prepare(
-          `SELECT idempotency_key FROM workflow_runs
+          `SELECT run_id, idempotency_key FROM workflow_runs
            WHERE idempotency_key LIKE '${AGENT_RUN_KEY_PREFIX}%' AND instr(idempotency_key, ?) > 0`,
         )
         .all(requestTurnId),
-    ).filter((row) => {
+    ).flatMap((row) => {
       const starter = agentRunStarter(requiredStringColumn(row, "idempotency_key"));
-      return starter?.agentId === agentId && requestTurnOf(starter) === requestTurnId;
-    }).length;
+      return starter?.agentId === agentId && requestTurnOf(starter) === requestTurnId
+        ? [requiredStringColumn(row, "run_id")]
+        : [];
+    });
   }
 
   openAgentRuns(): { starter: WorkflowRunStarter; awaitsApproval: boolean }[] {

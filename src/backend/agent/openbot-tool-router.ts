@@ -221,7 +221,6 @@ import type { StoredStateFailure } from "../stored-state-effects";
 import { type VaultItems, vaultClosedText } from "../vault-items";
 import type { WorkflowMemberAccess } from "../workflows/workflow-access";
 import { WORKFLOW_ANSWER_TOOL } from "../workflows/workflow-answers";
-import { requestTurnOf } from "../workflows/workflow-run-starter";
 import {
   handleWorkflowAnswerTool,
   handleWorkflowTool,
@@ -961,6 +960,11 @@ function healthWriteRequest(params: DynamicToolCallParams): PreparedHealthReques
   }
   const health = parseHealthRequest({ action: "write", entries });
   return health ? { reason: parsed.data.reason, health } : { error: "The entries are not valid." };
+}
+
+interface WorkflowRequest {
+  requestTurnId?: string;
+  reportedRunIds: readonly string[];
 }
 
 export class OpenBotToolRouter {
@@ -3942,8 +3946,9 @@ export class OpenBotToolRouter {
           taskId: this.#tasks.taskForThread(executionThreadId),
           turnId: params.turnId,
           requesterIds: this.#memberRequesters(senderAgentId, params.turnId),
-          ...workflowRequest,
+          ...(workflowRequest?.requestTurnId === undefined ? {} : { requestTurnId: workflowRequest.requestTurnId }),
         },
+        workflowRequest?.reportedRunIds,
       );
       if (workflowResult) return workflowResult;
     }
@@ -5066,22 +5071,17 @@ export class OpenBotToolRouter {
     );
   }
 
-  #workflowRequest(agentId: string, turnId: string, threadId: string): { requestTurnId?: string } | "stopped" | null {
+  #workflowRequest(agentId: string, turnId: string, threadId: string): WorkflowRequest | "stopped" | null {
     if (!this.#isPersonChat(agentId, threadId)) return null;
     const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
     const reports = deliveries.flatMap(({ workflowRunReport }) => (workflowRunReport ? [workflowRunReport] : []));
     const messages = deliveries.filter(({ delivery }) => delivery.sender.kind === "user");
     if (messages.length + reports.length < deliveries.length) return null;
-    if (messages.length > 0) return {};
-    const starters = reports.flatMap(({ runId }) => this.#workflowTools?.().runStarter(runId) ?? []);
-    const [starter] = starters;
-    if (!starter || starters.length < reports.length) return null;
-    if (
-      reports.some(({ status }) => status === "stopped") ||
-      starters.some((started) => this.#mailbox.turnStoppedByUser(agentId, started.turnId))
-    )
-      return "stopped";
-    return { requestTurnId: requestTurnOf(starter) };
+    if (messages.length > 0) return { reportedRunIds: [] };
+    const requestTurnId = reports[0]?.requestTurnId;
+    if (requestTurnId === undefined || reports.some((report) => report.requestTurnId !== requestTurnId)) return null;
+    const { stoppedByUser, reportedRunIds } = this.#mailbox.workflowRequest(agentId, requestTurnId);
+    return stoppedByUser ? "stopped" : { requestTurnId, reportedRunIds };
   }
 
   #studioWorkForPerson(agentId: string, turnId: string, threadId: string): boolean {

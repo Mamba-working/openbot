@@ -70,7 +70,6 @@ export type WorkflowTools = Pick<
   | "remove"
   | "saveGraph"
   | "startRun"
-  | "runStarter"
   | "agentRunWorks"
   | "runStep"
   | "runs"
@@ -911,6 +910,7 @@ export const handleWorkflowTool = Effect.fn("WorkflowTools.handle")(function* (
   confirmDelete: (title: string) => Effect.Effect<boolean, ToolOperationFailed>,
   member: WorkflowMemberAccess | null = null,
   starter?: WorkflowRunStarter,
+  reportedRunIds?: readonly string[],
 ) {
   if (!WORKFLOW_TOOL_NAMES.has(tool)) return null;
   if (!workflows) return yield* new ToolOperationFailed({ cause: new Error("Workflows are unavailable.") });
@@ -1067,6 +1067,7 @@ export const handleWorkflowTool = Effect.fn("WorkflowTools.handle")(function* (
         },
         input.input,
         starter,
+        reportedRunIds,
       );
       return openBotToolResult({
         runId: detail.run.id,

@@ -2611,9 +2611,10 @@ a report turn starts no plan continuation. A run of only one step (`only`) sends
 A report of a done or failed run continues the request of the person (#42780): its turn can run, change or delete a
 workflow with the access of the people who asked, for example to run the next test or to fix the workflow. A person's
 turn can already read a run and then change a workflow, so this gives outside text no new way in. The key of the new
-run keeps the turn of the person's message as `requestTurnId`, and `Workflows.startRun` refuses a run from a report
-turn when the request has `MAX_RUNS_IN_REQUEST` runs. A report of a run that was stopped, or that a turn started that
-the user stopped, cannot use these tools. A turn that a restart cut off is not a stop. A message that the person sends into a report turn starts a new request.
+run and each report keep the turn of the person's message as `requestTurnId`, so a deleted workflow does not lose the
+request. `Workflows.startRun` refuses a run from a report turn when the request has `MAX_RUNS_IN_REQUEST` runs. When the
+user stops one run or one turn of the request, no later report of that request can use these tools
+(`MailboxStore.workflowRequest`). A turn that a restart cut off is not a stop. A message that the person sends into a report turn starts a new request.
 
 The short answer of a single task shows in the main chat at once, and its report also wakes the agent
 (#32278), because only the agent knows whether its work waited for that answer. The key

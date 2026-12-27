@@ -135,6 +135,7 @@ const WorkflowRunReport = Schema.Struct({
   number: Schema.Number,
   title: Schema.String,
   status: Schema.Literals(["done", "failed", "stopped"]),
+  requestTurnId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type WorkflowRunReport = typeof WorkflowRunReport.Type;
 const isWorkflowRunReport = Schema.is(WorkflowRunReport);
@@ -3440,14 +3441,20 @@ export class MailboxStore {
     );
   }
 
-  turnStoppedByUser(agentId: string, turnId: string): boolean {
-    return this.#state.deliveries.some(
-      (delivery) =>
-        delivery.recipientAgentId === agentId &&
-        delivery.turnId === turnId &&
-        delivery.status === "interrupted" &&
-        delivery.error === null,
-    );
+  workflowRequest(agentId: string, requestTurnId: string): { stoppedByUser: boolean; reportedRunIds: string[] } {
+    const messages = this.#messagesById();
+    let stoppedByUser = false;
+    const reportedRunIds: string[] = [];
+    for (const delivery of this.#deliveriesFor(agentId)) {
+      const report = messages.get(delivery.messageId)?.workflowRunReport;
+      const reportsRequest = report?.requestTurnId === requestTurnId;
+      if (!reportsRequest && delivery.turnId !== requestTurnId) continue;
+      if (reportsRequest) reportedRunIds.push(report.runId);
+      stoppedByUser ||=
+        (delivery.status === "interrupted" && delivery.error === null) ||
+        (reportsRequest && report.status === "stopped");
+    }
+    return { stoppedByUser, reportedRunIds };
   }
 
   completedDeliveriesOfTurn(agentId: string, turnId: string): DeliveryContext[] {

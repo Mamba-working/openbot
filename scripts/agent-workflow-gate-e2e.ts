@@ -45,26 +45,30 @@ const REFUSAL = "Only a person's message";
 const STOPPED = "The user stopped this work";
 const REPORT_MARK = "Workflow report from OpenBot";
 const FAKE_REPORT_TURNS = `
-const { existsSync, readFileSync, rmSync } = require("node:fs");
+const { existsSync, readFileSync, writeFileSync } = require("node:fs");
 const PLAN = ${JSON.stringify(reportPlan)};
 const openCalls = new Map();
 threads = process.pid * 1000;
 turns = process.pid * 1000;
-const readPlan = () => (existsSync(PLAN) ? JSON.parse(readFileSync(PLAN, "utf8")) : null);
-const callAll = (threadId, turnId, calls) => {
+const readPlans = () => (existsSync(PLAN) ? JSON.parse(readFileSync(PLAN, "utf8")) : []);
+const laterCalls = new Map();
+const callAll = (threadId, turnId, calls, inOrder) => {
   openCalls.set(turnId, calls.length);
-  calls.forEach(({ tool, args }, index) => {
+  const now = inOrder ? calls.slice(0, 1) : calls;
+  laterCalls.set(turnId, calls.slice(now.length));
+  now.forEach((call, index) => sendCall(threadId, turnId, call, index));
+};
+const sendCall = (threadId, turnId, { tool, args }, index) => {
     const id = "report-tool-" + turnId + "-" + index;
     waiting.set(id, { threadId, turnId });
     write({ id, method: "item/tool/call", params: { threadId, turnId, callId: "report-call-" + turnId + "-" + index, namespace: "openbot", tool: "tool_call", arguments: { name: "openbot." + tool, arguments: args } } });
-  });
 };
 `;
 const ON_REPORT_TURN = `
-    const plan = readPlan();
+    const [plan, ...morePlans] = readPlans();
     if (plan && message.method === "turn/start" && inputText(message).includes(${JSON.stringify(REPORT_MARK)})) {
-      if (!plan.always) rmSync(PLAN);
-      callAll(message.params.threadId, startTurn(message), plan.calls);
+      if (!plan.always) writeFileSync(PLAN, JSON.stringify(morePlans));
+      callAll(message.params.threadId, startTurn(message), plan.calls, plan.inOrder);
       continue;
     }
     if (message.method === "turn/steer" && openCalls.has(message.params.expectedTurnId)) {
@@ -83,6 +87,8 @@ const ON_REPORT_TURN = `
       log({ turnId: caller.turnId, result: message.result ?? null, error: message.error ?? null });
       const open = (openCalls.get(caller.turnId) ?? 0) - 1;
       openCalls.set(caller.turnId, open);
+      const next = laterCalls.get(caller.turnId)?.shift();
+      if (next) sendCall(caller.threadId, caller.turnId, next, "later-" + open);
       if (open === 0) finish(caller.threadId, caller.turnId);
       continue;
     }
@@ -105,6 +111,7 @@ interface WorkflowToolArgs {
 interface ReportPlan {
   calls: { tool: string; args: WorkflowToolArgs }[];
   always?: true;
+  inOrder?: true;
   holdsTurn?: true;
 }
 
@@ -484,7 +491,7 @@ try {
     removed.text,
   );
 
-  const planReport = (plan: ReportPlan) => writeFileSync(reportPlan, JSON.stringify(plan));
+  const planReport = (...plans: ReportPlan[]) => writeFileSync(reportPlan, JSON.stringify(plans));
   const promptWorkflow = async (title: string, prompt: string) => {
     const made = await callFromChat(`create ${title}`, agent.id, "edit_workflow", {
       title,
@@ -592,6 +599,60 @@ try {
     "A report does not continue a request whose turn the person stopped",
     !afterStoppedTurn.success && afterStoppedTurn.text.includes(STOPPED),
     afterStoppedTurn.text,
+  );
+
+  const testRun = { tool: "run_workflow", args: { workflowId: tests.workflowId } };
+  const loopRun = { tool: "run_workflow", args: { workflowId: loop.workflowId } };
+  planReport({ calls: [testRun, loopRun] }, { calls: [] }, { calls: [testRun] });
+  at = toolLogs().length;
+  await callFromChat("run before two runs", agent.id, "run_workflow", { workflowId: tests.workflowId });
+  await waitFor("two open runs", () => toolLogs().length === at + 3);
+  const earlierTurns = toolLogs().map(({ turnId }) => turnId);
+  const stoppedReportTurn = await waitFor("the report turn to stop", async () => {
+    const { activeTurnId } = await runCauseEffect(agents.readConversation(agent.id));
+    return activeTurnId && !earlierTurns.includes(activeTurnId) && activeTurnId;
+  });
+  await runCauseEffect(agents.interrupt(agent.id, stoppedReportTurn));
+  const afterStoppedReport = await logged("run from the other report of a stopped request", at + 3);
+  await runsEnded(tests.workflowId);
+  await runsEnded(loop.workflowId);
+  pass(
+    "A stop of one report turn also stops the other open run of the request from continuing",
+    !afterStoppedReport.success && afterStoppedReport.text.includes(STOPPED),
+    afterStoppedReport.text,
+  );
+
+  const old = await promptWorkflow("Old", "Check the case.");
+  planReport({
+    calls: [
+      { tool: "delete_workflow", args: { workflowId: old.workflowId } },
+      {
+        tool: "edit_workflow",
+        args: { title: "New", ops: [{ op: "add", ref: "ask", kind: "llm", fields: { prompt: "Check the case." } }] },
+      },
+      ...Array.from({ length: 10 }, () => testRun),
+    ],
+    inOrder: true,
+  });
+  at = toolLogs().length;
+  const approvalsBefore = approvals.length;
+  await callFromChat("run before a delete", agent.id, "run_workflow", { workflowId: old.workflowId });
+  const deletion = await waitFor("the approval of the delete", () => approvals[approvalsBefore]);
+  await runCauseEffect(agents.respondToApproval({ requestId: deletion.requestId, decision: "accept" }));
+  const replacement = await logged("replacement after the delete", at + 2);
+  await waitFor("each call after the delete", () => toolLogs().length === at + 13);
+  await runsEnded(tests.workflowId);
+  const afterDelete = toolLogs().slice(at + 3);
+  pass(
+    "A report turn that deletes the reported workflow can create its replacement",
+    replacement.success && (await stored(old.workflowId)) === null,
+    replacement.text,
+  );
+  pass(
+    "The runs of a deleted workflow still count for the limit",
+    afterDelete.filter(({ result }) => result?.success).length === 9 &&
+      JSON.stringify(afterDelete.at(-1)?.result).includes("at most 10 workflow runs"),
+    JSON.stringify(afterDelete.map(({ result }) => result?.success)),
   );
 
   planReport({ calls: [] });
