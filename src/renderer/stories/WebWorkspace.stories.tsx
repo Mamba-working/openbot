@@ -252,6 +252,7 @@ function previewHostConnections(events: WebRuntimeEvents, online: boolean): WebH
     handOver: () => null,
     holdSelected: () => {},
     holds: () => true,
+    agentsOf: async () => [],
     reportSelected: () => {},
     refresh: () => {},
     hostPresence: () => {},

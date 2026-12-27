@@ -18,7 +18,6 @@ import {
   firstMorningTask,
   lastMorning,
   nextMorning,
-  weeklyMorningPlan,
 } from "./first-morning-plan";
 import {
   type AcceptedFirstMorning,
@@ -26,6 +25,7 @@ import {
   firstMorningRecord,
   saveFirstMorning,
 } from "./first-morning-store";
+import { saveWeeklyMorning } from "./first-morning-weekly";
 
 const TRACKED_RUNS = 20;
 
@@ -259,21 +259,30 @@ export function createFirstMorning(chat: FirstMorningChat) {
     if (!saved || !source?.endTimes) return;
     const current = (await source.list()).find(({ id }) => id === saved.routineId);
     if (!current) return;
-    const { schedule, endsAt } = weeklyMorningPlan(routineScheduleOf(current), current.timezone, new Date());
-    const { routine: changed } = await source.save({
-      ...routineActiveSaveInput(current, true),
-      schedule,
-      trigger: { kind: "schedule", schedule },
-      ...(source.endTimeInSave ? { endsAt } : {}),
-    });
-    if (!source.endTimeInSave && source.setEndTime) {
-      saveMissingEnd(current.id, { from: current.endsAt ?? null, to: endsAt });
-      setRoutine(changed);
-      await source.setEndTime(current.id, endsAt);
-    }
+    const changed = await saveWeeklyMorning(
+      {
+        endTimeInSave: source.endTimeInSave,
+        setEndTime: source.setEndTime,
+        saveActive: async (change) =>
+          (
+            await source.save({
+              ...routineActiveSaveInput(current, true),
+              ...change,
+              trigger: { kind: "schedule", schedule: change.schedule },
+            })
+          ).routine,
+      },
+      current,
+      routineScheduleOf(current),
+      new Date(),
+      (weekly, endsAt) => {
+        saveMissingEnd(current.id, { from: current.endsAt ?? null, to: endsAt });
+        setRoutine(weekly);
+      },
+    );
     saveMissingEnd(current.id, undefined);
     trackFirstMorning("changed_weekly", saved.group, serverKind());
-    setRoutine({ ...changed, endsAt });
+    setRoutine(changed);
   }
 
   function trackChoice(action: "changed_time" | "phone" | "keep_awake"): void {

@@ -2209,7 +2209,7 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
         return sameServerRecovery(server, next) ? current : current.map((item, at) => (at === index ? next : item));
       });
       connectionWaits.setResuming(hostId, resuming && status.phase !== "online");
-      connectionWaits.setConnecting(hostId, status.phase === "connecting");
+      connectionWaits.setPhase(hostId, status.phase);
       if (status.phase === "online") {
         connectionWaits.settle(hostId, null);
         resendFailedReads(hostId);
@@ -2779,18 +2779,14 @@ export function MobileWorkspaceProvider({ children }: PropsWithChildren) {
   const actions = useMemo<MobileWorkspaceActions>(() => {
     const currentActiveServer = () =>
       serversRef.current.find((server) => server.id === activeServerIdRef.current) ?? EMPTY_SERVER;
-    const readyToCreate = async (serverId: string) => {
-      let connected = connectionWaits.whenReady(serverId);
-      for (;;) {
-        try {
-          return await connected;
-        } catch (error) {
-          if (!stoppedInBackground(error)) throw error;
-          await untilActive();
-          connected = connectionWaits.whenOnlineAgain(serverId);
-        }
-      }
-    };
+    const readyToCreate = (serverId: string) =>
+      connectionWaits.whenReadyInApp(serverId, {
+        untilActive,
+        checkServer: () => {
+          if (removedServers.current.has(serverId))
+            throw new ConnectionUnavailableError(currentText().t("mobile.workspace.error.transportNotReady"));
+        },
+      });
     const currentPinnedAgentIds = () =>
       (activeServerIdRef.current ? preferencesRef.current[activeServerIdRef.current]?.pinned : null) ?? NO_IDS;
     const agentServerId = (agentId: string, targetServerId: string | undefined) => {

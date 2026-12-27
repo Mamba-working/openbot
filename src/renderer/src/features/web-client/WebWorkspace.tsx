@@ -1223,6 +1223,10 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
     accountId: props.accountId,
     hostOnline: (hostId) => untrack(servers).some((server) => server.id === hostId && server.state === "online"),
     hostHeld: (hostId) => workspace.runtime.hosts?.holds(hostId) ?? true,
+    agentsOf: async (hostId) =>
+      hostId === workspace.state.host?.hostId
+        ? [...workspace.state.agents, ...workspace.state.studioProjects]
+        : ((await workspace.runtime.hosts?.agentsOf(hostId)) ?? []),
     workspace,
     notifications,
     t,

@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { defaultFollowUpPreferences } from "@openbot/contracts/follow-up-preferences";
-import type { AgentEvent, ClientAgentSummary, TeamRealtimeEvent } from "@openbot/contracts/ipc";
+import type { AgentEvent, AgentRuntimeSnapshot, ClientAgentSummary, TeamRealtimeEvent } from "@openbot/contracts/ipc";
 import { TEAM_API_ROUTES } from "@openbot/contracts/team-api-routes";
 import type { TeamProtocolV2Json } from "@openbot/contracts/team-protocol";
 import { teamCapabilityLists } from "@openbot/contracts/team-protocol/current";
@@ -56,6 +56,17 @@ const WEB_RUNTIME = join(ROOT, "src/renderer/src/features/web-client/web-runtime
 const ACCOUNT_ID = "account-e2e";
 const ROUND_TRIP_MS = 20;
 const DIAL_ROUND_TRIPS = 4;
+const IDLE_SNAPSHOT: AgentRuntimeSnapshot = {
+  agents: [],
+  activeTurns: [],
+  work: [],
+  latestMessages: [],
+  attentionComplete: true,
+  pendingPrompts: [],
+  pendingApprovals: [],
+  pendingBrowserTakeovers: [],
+  failedTurns: [],
+};
 const STEP_LIMIT_MS = 10_000;
 
 plugin({
@@ -108,6 +119,7 @@ interface FakePeer {
 
 interface WebHostConnectionsView {
   setHosts(hosts: readonly RemoteTeamHost[]): void;
+  agentsOf(hostId: string): Promise<ClientAgentSummary[]>;
   notificationSettings(hostId: string): Promise<{ agents: ClientAgentSummary[] }>;
 }
 
@@ -603,6 +615,7 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
   const states = new Map<string, HostState>();
   const notices: string[] = [];
   const accessChanged: string[] = [];
+  const earlySnapshots: Array<{ inNotice: number; onDelivery: Promise<number> }> = [];
   const heldDrafts = new Set<string>();
   const channel = new BroadcastChannel(`web-multi-host-sync-${crypto.randomUUID()}`);
   const runtime = createWebWorkspaceRuntime(
@@ -613,9 +626,17 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
       accountChanged: async () => undefined,
       hostState(hostId, state) {
         states.set(hostId, state);
+        const peer = network.peerOf(hostId);
+        if (current && peer && hostId === "beta" && state === "online" && earlySnapshots.length === 0)
+          void actionsOf.get(peer)?.current.onTeamEvent(hostId, { type: "runtime-snapshot", snapshot: IDLE_SNAPSHOT });
         changed();
       },
-      hostNotice: (id, event) => {
+      hostNotice: (id, event, agents) => {
+        if (event.type === "runtime-snapshot")
+          earlySnapshots.push({
+            inNotice: agents.length,
+            onDelivery: runtime.hosts?.agentsOf(id).then((known) => known.length) ?? Promise.resolve(0),
+          });
         if (event.type === "follow-ups-changed" && event.ready) notices.push(id);
         if (event.type === "agent-access-changed") accessChanged.push(id);
       },
@@ -650,6 +671,16 @@ async function scenario(createWebWorkspaceRuntime: CreateRuntime, current: boole
       beta.counters.syncSubscribes === 1,
     { alpha: { ...alpha.counters }, beta: { ...beta.counters } },
   );
+  if (current) {
+    const early = await Promise.all(
+      earlySnapshots.map(async ({ inNotice, onDelivery }) => ({ inNotice, onDelivery: await onDelivery })),
+    );
+    record(
+      "a reminder reads the agents of a background host that sent its requests before its agents",
+      isDeepStrictEqual(early, [{ inNotice: 0, onDelivery: beta.agents.length }]),
+      early,
+    );
+  }
   await until("legacy agents known", async () => (await backgroundAgents(legacy)).length === legacy.agents.length);
   record(
     "a background host without sync-v1 keeps the HTTP GET /v1/agents fallback",

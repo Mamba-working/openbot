@@ -54,6 +54,7 @@ export function createWebNotificationRouting(options: {
   accountId: string;
   hostOnline: (hostId: string) => boolean;
   hostHeld: (hostId: string) => boolean;
+  agentsOf: (hostId: string) => Promise<ClientAgentSummary[]>;
   workspace: Pick<WebWorkspace, "state" | "onHostEvent" | "onHostNotice">;
   notifications: ReturnType<typeof createWebServerNotifications>;
   t: TextValue["t"];
@@ -91,7 +92,6 @@ export function createWebNotificationRouting(options: {
   }
   const openHostAgents = () => [...workspace.state.agents, ...workspace.state.studioProjects];
   const waitingRequests = new Set<string>();
-  const hostAgents = new Map<string, ClientAgentSummary[]>();
   const reminders = createWebRequestReminders({
     accountId: options.accountId,
     hostOnline: options.hostOnline,
@@ -163,7 +163,6 @@ export function createWebNotificationRouting(options: {
   }
   function notify(hostId: string, event: AgentEvent, agents: ClientAgentSummary[]): void {
     if (event.type === "agent-access-changed") return;
-    hostAgents.set(hostId, agents);
     if (event.type === "runtime-snapshot") {
       reminders.synced(hostId, event.snapshot);
       for (const key of settledRequestKeys(hostId, event.snapshot, waitingRequests)) waitingRequests.delete(key);
@@ -232,11 +231,14 @@ export function createWebNotificationRouting(options: {
   async function remind(reminder: RequestReminder): Promise<void> {
     const hostId = reminder.serverId;
     for (const { key } of reminder.requests) waitingRequests.add(key);
-    const [levels, rules] = await Promise.all([levelsOf(hostId), rulesOf(hostId, true)]);
+    const [levels, rules, agents] = await Promise.all([
+      levelsOf(hostId),
+      rulesOf(hostId, true),
+      options.agentsOf(hostId),
+    ]);
     const requests = reminder.requests.filter(({ key }) => waitingRequests.delete(key));
     const current = untrack(() => notifications.state(hostId));
     if (current.muted) return;
-    const agents = hostAgents.get(hostId) ?? [];
     const hiddenIds = untrack(() => options.hiddenAgentIds(hostId));
     const allowed = requests.flatMap(({ key, request }) => {
       if (request.type === "provider-sign-in-wait") return [];

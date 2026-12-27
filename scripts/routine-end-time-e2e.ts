@@ -32,6 +32,7 @@ import {
   lastMorning,
   weeklyMorningPlan,
 } from "../src/renderer/src/features/first-morning/first-morning-plan";
+import { saveWeeklyMorning } from "../src/renderer/src/features/first-morning/first-morning-weekly";
 import { type E2eStep, makeStep } from "./e2e-report";
 import { startTestScheduler } from "./routine-scheduler-fixture";
 import { routineTestThreads } from "./routine-test-threads";
@@ -700,6 +701,45 @@ try {
     assert.equal(finished(morning.id), FIRST_MORNING_WEEKS);
     assert.equal(routine(morning.id).ended?.reason, "cutoff");
     return { runs: runsOf(morning.id).map((run) => run.scheduledFor) };
+  });
+
+  await step("On a joined server an ended or a running morning changes to once a week", async () => {
+    const accepted = new Date("2031-09-01T15:00:00.000Z");
+    const plan = firstMorningPlan(accepted, "Europe/Warsaw");
+    const afterEnd = new Date(Date.parse(plan.endsAt) + 3_600_000);
+    const change = async (name: string, now: Date) => {
+      setSystemTime(accepted);
+      const morning = acceptMorning(name, plan);
+      if (now === afterEnd) await pass(afterEnd);
+      setSystemTime(now);
+      const before = routine(morning.id);
+      const writes: string[] = [];
+      const saved = await saveWeeklyMorning(
+        {
+          saveActive: async (weekly) => {
+            writes.push("save");
+            return personUpdate({ routineId: morning.id, active: true, ...weekly });
+          },
+          setEndTime: async (routineId, endsAt) => {
+            writes.push("end");
+            personUpdate({ routineId, endsAt });
+          },
+        },
+        before,
+        before.trigger.schedule,
+        now,
+        () => writes.push("noted"),
+      );
+      const { active, endsAt, trigger } = routine(morning.id);
+      assert.equal(endsAt, saved.endsAt);
+      personUpdate({ routineId: morning.id, active: false });
+      return { wasActive: before.active, active, kind: trigger.schedule.kind, writes };
+    };
+    const running = await change("Running morning", accepted);
+    const ended = await change("Ended morning", afterEnd);
+    assert.deepEqual(running, { wasActive: true, active: true, kind: "weekly", writes: ["save", "noted", "end"] });
+    assert.deepEqual(ended, { wasActive: false, active: true, kind: "weekly", writes: ["end", "save"] });
+    return { running, ended };
   });
 
   report.passed = true;
