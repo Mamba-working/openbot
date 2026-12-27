@@ -3611,6 +3611,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         poolModel: (provider, model) => this.poolModel(provider, model),
         providerAccounts: (provider) => this.getStatus().providers?.find((row) => row.id === provider)?.accounts,
         providerStatuses: () => this.getStatus().providers ?? [],
+        recheckMissingProviders: (providers) => this.#providers.recheckMissingForAgent(providers),
         accountUsage: () =>
           this.getUsage().pipe(
             Effect.map((usage) => ({ usage, statuses: this.getStatus().providers ?? [] })),
@@ -8987,7 +8988,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
   }
 
   recheckMissingProviders(): Effect.Effect<AgentStatus> {
-    return this.#providers.recheckMissingProviders();
+    return this.#providers.recheckMissingProviders({});
   }
 
   providerSpawnSettingsChanged(provider: AgentProvider): Effect.Effect<AgentStatus, AgentLifecycleFailed> {
@@ -11337,15 +11338,17 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       waitingTurnId !== null &&
       this.#attention.asksUserInTurn(agent.id, targetThreadId, waitingTurnId, fromOwner);
     const spoken = relayed !== undefined || input.spoken === true;
-    const runsOnClaude = this.#threadAgent(agent, task?.threadId).provider === "claude";
+    const runAgent = this.#threadAgent(agent, task?.threadId);
+    const runsOnClaude = runAgent.provider === "claude";
+    const compacts = this.#drain.compactsTypedCommand(runAgent, delivery.delivery.id);
     if (targetThreadId) {
       if (fromScript) this.#attention.cancelReleasedTakeovers(agent.id, targetThreadId);
-      else if (!welcome && !agentSetup && !lateAnswer)
+      else if (!welcome && !agentSetup && !lateAnswer && !compacts)
         this.#attention.closeDetachedForUserMessage(agent.id, targetThreadId, privileged, spoken);
       this.#noteClosedQuestions(
         delivery.delivery.id,
         targetThreadId,
-        runsOnClaude && isCompactCommand(delivery.delivery.text)
+        compacts || (runsOnClaude && isCompactCommand(delivery.delivery.text))
           ? []
           : this.#attention.takeClosedQuestions(agent.id, targetThreadId),
       );
@@ -11360,9 +11363,9 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
         ? this.#mailbox.openWelcomeDelivery(agent.id)
         : undefined;
     if (openWelcome) yield* this.#skipWelcome(agent.id, openWelcome, snapshot.activeTurnId);
-    if (!runsOnClaude) yield* releaseQuestions;
+    if (!runsOnClaude && !compacts) yield* releaseQuestions;
     yield* this.#steerWhenBusy(
-      fromScript || openWelcome ? { ...agent, busyMessageMode: "queue" } : agent,
+      fromScript || openWelcome || compacts ? { ...agent, busyMessageMode: "queue" } : agent,
       task,
       snapshot,
       delivery.delivery.id,

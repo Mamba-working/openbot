@@ -364,6 +364,7 @@ import {
   type ProviderAccountRows,
   type ProviderStatusRow,
   providerAccountIdForEmail,
+  recheckRequestedProviders,
   requestedAccount,
   requestedBackupModels,
   requestedRuntime,
@@ -760,6 +761,7 @@ export interface OpenBotToolRouterHooks {
   poolModel?(provider: AgentProvider, model: string): AgentModelOption | undefined;
   providerAccounts: ProviderAccountRows;
   providerStatuses(): readonly ProviderStatusRow[];
+  recheckMissingProviders(providers?: readonly AgentProvider[]): Effect.Effect<void>;
   accountUsage(): Effect.Effect<Pick<UsageToolRequest, "usage" | "statuses">, ToolOperationFailed>;
   customEndpoints(): readonly ListedCustomEndpoint[];
   preferredProvider(): AgentProvider;
@@ -3547,6 +3549,7 @@ export class OpenBotToolRouter {
 
     if (params.tool === "list_models") {
       const args = listModelsToolSchema.parse(params.arguments ?? {});
+      yield* this.#hooks.recheckMissingProviders(args.provider && [args.provider]);
       const payload = listModelsPayload(
         this.#hooks.listModels(),
         this.#hooks.preferredProvider(),
@@ -5561,6 +5564,7 @@ export class OpenBotToolRouter {
     ): Effect.fn.Return<OpenBotToolResponse, ToolOperationFailed> {
       const args = createAgentToolSchema.parse(params.arguments, { reportInput: true });
       const hue = args.avatarHue ?? null;
+      yield* recheckRequestedProviders([args], this.#hooks);
       const caller = this.#requireAgent(senderAgentId);
       const listed = this.#hooks.listModels();
       const statuses = this.#hooks.providerStatuses();
@@ -5746,6 +5750,7 @@ export class OpenBotToolRouter {
       ) {
         throw new Error("At least one profile field is required.");
       }
+      yield* recheckRequestedProviders([runtimeRequest, ...(backupModels?.order ?? [])], this.#hooks);
       const sender = this.#hooks.listAgents().find((agent) => agent.id === senderAgentId);
       if (!sender) throw new Error("The calling agent no longer exists.");
       const target = this.#requireAgent(agentId, senderAgentId);

@@ -864,6 +864,15 @@ switch. The agent, thread, workspace and messages stay. Only the agent's own cha
 execution thread has no handoff. The harness also compacts by itself; that only lowers the reported
 fill.
 
+A person's message that is only `/compact`, in the main chat of such an agent, starts the same
+compaction as **Compact now** (#42441). The harness runs `/compact` only at the start of a prompt, and
+the sender line comes before it. `DrainScheduler.compactsTypedCommand` finds the message. It waits in
+the queue while a turn runs, and it ends with no turn, so the model does not get it. The handoff leaves
+it out. As with **Compact now**, it does not wait for a command that runs in the background, and with no
+open session the chat shows that it cannot compact. In a thread, or with text after the command, the
+message goes to the agent as text.
+`scripts/antigravity-background-command-e2e.ts` checks this.
+
 The close of the session also ends a command that runs in the background, so an automatic compaction
 waits for it (#40718). `ContextCompaction.reserveAtLimit` asks `AgentClient.wakesAfterBackgroundWork`
 at the end of a turn and before a queued message. While the chat shows "Waiting for background work…",
@@ -2873,6 +2882,13 @@ differ only in case break some Windows tools. `cmd.exe` cannot find a program wi
 than 8,191 characters, so a longer result is not used and the start-time `PATH` stays. Custom agents
 and OpenBot's own lookup of MCP server commands (`agentLaunchPath`) keep the start-time `PATH`. A refresh
 by the user and a new start of one provider for a waiting routine read the registry again.
+
+OpenBot looks again for the CLI of a `not-installed` or `outdated` provider (`recheckMissingProviders`)
+when the Providers page of this computer opens or gets focus, and when an agent calls `list_models`,
+`create_agent`, `update_profile` or `update_agents`. The agent's call checks only the providers that it
+names, or all of them when it names none. It waits up to 20 seconds for the provider and its models,
+then answers with the present state, and the start continues. Calls that name no provider read the login
+shell `PATH`, the Windows registry and the version of an outdated CLI at most once in 15 seconds.
 
 A missing CLI is `not-installed`. On macOS and Linux, with no `OPENBOT_HERMES_PATH`, its row has a
 Download: `HermesInstaller` (`src/main/hermes-installer.ts`) runs the official installer as the
