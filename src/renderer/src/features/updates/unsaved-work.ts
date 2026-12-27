@@ -1,5 +1,5 @@
 import { UNSAVED_WORK_KINDS, type UnsavedWorkKind } from "@openbot/contracts/ipc";
-import { type Accessor, createEffect, onCleanup } from "solid-js";
+import { type Accessor, createEffect, createUniqueId, onCleanup } from "solid-js";
 import { updatesPort } from "./updates-port";
 
 const RECHECK_MS = 5_000;
@@ -44,6 +44,10 @@ function setUnsavedWork(source: string, kinds: readonly UnsavedWorkKind[]): void
 export function reportUnsavedWork(source: string, kinds: Accessor<readonly UnsavedWorkKind[]>): void {
   createEffect(kinds, (active) => setUnsavedWork(source, active));
   onCleanup(() => setUnsavedWork(source, []));
+}
+
+export function reportUnsavedEdits(edited: Accessor<boolean>): void {
+  reportUnsavedWork(`edits:${createUniqueId()}`, () => (edited() ? ["edit"] : []));
 }
 
 type EditedField = HTMLInputElement | HTMLTextAreaElement | HTMLElement;

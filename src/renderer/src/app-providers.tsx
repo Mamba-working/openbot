@@ -4,6 +4,7 @@ import {
   type EmailWindowTarget,
   LOCAL_SERVER_ID,
 } from "@openbot/contracts/ipc";
+import { UnsavedEditsReport } from "@openbot/ui/unsaved-edits";
 import type { JSX } from "@solidjs/web";
 import { type ParentProps, Show, untrack } from "solid-js";
 import { AnsweredPromptsProvider } from "./answered-prompts";
@@ -50,7 +51,7 @@ import { SettingsProvider } from "./features/settings/settings-context";
 import { SidebarProvider } from "./features/sidebar/sidebar-context";
 import { PresenceProvider } from "./features/team/team-context";
 import { notifyTeamTyping } from "./features/team/team-typing";
-import { trackUnsavedEdits } from "./features/updates/unsaved-work";
+import { reportUnsavedEdits, trackUnsavedEdits } from "./features/updates/unsaved-work";
 import { UpdatesProvider } from "./features/updates/updates-context";
 import { WhatsNewProvider } from "./features/updates/whats-new-context";
 import { UsageProvider } from "./features/usage/usage-context";
@@ -118,7 +119,9 @@ export function AppProviders(props: ParentProps<AppProps>): JSX.Element {
                                                   <RestartServer />
                                                   <ChatChartProvider>
                                                     <ServerScopeBoundary stableConversation={stableConversation}>
-                                                      {props.children}
+                                                      <UnsavedEditsReport value={reportUnsavedEdits}>
+                                                        {props.children}
+                                                      </UnsavedEditsReport>
                                                     </ServerScopeBoundary>
                                                   </ChatChartProvider>
                                                 </AgentReadTrackingProvider>

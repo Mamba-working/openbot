@@ -80,6 +80,7 @@ import {
   routineScheduleToDraft,
 } from "@openbot/ui/features/conversation/routine-schedule-saved";
 import { useText } from "@openbot/ui/text";
+import { useUnsavedEdits } from "@openbot/ui/unsaved-edits";
 import type { JSX } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createStore, For, onCleanup, Show, untrack } from "solid-js";
 import { actionToast } from "../../action-toast";
@@ -233,6 +234,7 @@ export function AgentRoutinesSettings(props: AgentRoutinesSettingsProps) {
   const [routinesLoaded, setRoutinesLoaded] = createSignal(false);
   const [saving, setSaving] = createSignal(false);
   const [dirty, setDirty] = createSignal(false);
+  useUnsavedEdits(dirty);
   const [testing, setTesting] = createSignal(false);
   const [error, setError] = createSignal<string | null>(null);
   const [showErrors, setShowErrors] = createSignal(false);

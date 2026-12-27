@@ -112,6 +112,7 @@ import {
 } from "../../components/provider-row";
 import { useText } from "../../text";
 import { toast } from "../../toast";
+import { useUnsavedEdits } from "../../unsaved-edits";
 import { AccountUsageProviderPace } from "../account/AccountUsageDetails";
 import type {
   AccountUsagePaceChoice,
@@ -2286,6 +2287,7 @@ function EnvironmentSection(props: {
     JSON.stringify(rows.map(({ name, value, sensitive, stored }) => ({ name, value, sensitive, stored })));
   const kept = () => draft().filter((row) => !leaving().has(row.id));
   const dirty = () => snapshot(kept()) !== baseline();
+  useUnsavedEdits(dirty);
   const reset = (environment: ProviderEnvironment | null) => {
     const rows = rowsOf(environment);
     setLeaving(new Set<number>());

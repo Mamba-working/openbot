@@ -9,6 +9,7 @@
     "./styles.css": "./src/styles/primitives.css",
     "./assets/onboarding/robot-hand-free.webp": "./src/assets/onboarding/robot-hand-free.webp",
     "./text": "./src/text.tsx",
+    "./unsaved-edits": "./src/unsaved-edits.ts",
     "./voice-recording": "./src/voice-recording.ts",
     "./voice-segments": "./src/voice-segments.ts",
     "./reference-chip": "./src/reference-chip.tsx",

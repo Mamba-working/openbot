@@ -54,6 +54,7 @@ import {
   Textarea,
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
+import { useUnsavedEdits } from "@openbot/ui/unsaved-edits";
 import { Dynamic } from "@solidjs/web";
 import { createEffect, createMemo, createSignal, createUniqueId, For, Show, untrack } from "solid-js";
 import type { FollowUpSettingsAction } from "./FollowUpsPanel";
@@ -306,12 +307,11 @@ function PrimaryForm(props: PrimaryFormProps) {
   const command = () => assistanceUpdate(props.snapshot, current());
   const [accountDraft, setAccountDraft] = createSignal<AccountDraft | null>(null);
   const accountEditing = () => !!account() && !!accountDraft();
-  createEffect(
-    () => !!draft() || accountEditing(),
-    (editing) => {
-      if (editing && limits) reveal(limits);
-    },
-  );
+  const edited = () => !!draft() || accountEditing();
+  useUnsavedEdits(edited);
+  createEffect(edited, (editing) => {
+    if (editing && limits) reveal(limits);
+  });
   const locked = () => props.pending || stale() || accountEditing();
   const busy = () => props.pending || !!draft();
   const resetDisabled = () => busy() || accountEditing();

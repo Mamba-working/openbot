@@ -16,6 +16,7 @@ import {
 } from "@openbot/ui";
 import { useText } from "@openbot/ui/text";
 import { createSignal, For, Show, untrack } from "solid-js";
+import { useUnsavedEdits } from "../../unsaved-edits";
 import { MoreMenu, SideMenu } from "./EmailParts";
 import {
   BLANK_SIGNATURE_CARD,
@@ -80,6 +81,7 @@ export function EmailSignatureDialog(props: {
   let nameField: HTMLInputElement | undefined;
 
   const changed = () => !sameDraft(draft(), baseline());
+  useUnsavedEdits(changed);
   const kind = (): SignatureKind => (draft().card ? "card" : "text");
   const shownCard = () => draft().card ?? BLANK_SIGNATURE_CARD;
   const valid = () => {
