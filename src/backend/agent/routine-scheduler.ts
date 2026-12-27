@@ -762,6 +762,7 @@ export class RoutineScheduler implements RoutineDueSource {
   }
 
   clockMovedBack(now: Date): void {
+    this.#dueRetries.clear();
     const changedAgents = new Set(this.#routines.recheckAfterClockMovedBack(now));
     for (const agentId of this.#clearStreaksAhead(now)) changedAgents.add(agentId);
     for (const agentId of changedAgents) this.stateChanged(agentId);

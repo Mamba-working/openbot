@@ -192,6 +192,7 @@ import {
   isOpenStep,
   publicRun,
   publicStep,
+  retriedStepIds,
   type StoredWorkflowRun,
   type StoredWorkflowStep,
   type WorkflowOutputDelivery,
@@ -1658,23 +1659,17 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
           );
 
         const answerBases = () => {
-          const read = new Map<string, { graph: WorkflowGraph; steps: StoredWorkflowStep[] } | null>();
+          const read = new Map<string, { graph: WorkflowGraph; retried: ReadonlySet<string> } | null>();
           return (step: StoredWorkflowStep): AnswerBasis | undefined => {
             if (step.runId === null) return { kind: "alone" };
             let run = read.get(step.runId);
             if (run === undefined) {
               const found = runs.run(step.runId);
-              run = found ? { graph: found.graph, steps: runs.steps(found.id) } : null;
+              run = found ? { graph: found.graph, retried: retriedStepIds(runs.steps(found.id)) } : null;
               read.set(step.runId, run);
             }
-            const retry = run?.steps.some(
-              (earlier) =>
-                earlier.nodeId === step.nodeId &&
-                earlier.attempt === step.attempt - 1 &&
-                (earlier.status === "failed" || earlier.status === "stopped"),
-            );
             if (!run) return undefined;
-            return { kind: retry ? "retry" : "run", graph: run.graph };
+            return { kind: run.retried.has(step.id) ? "retry" : "run", graph: run.graph };
           };
         };
 
@@ -1697,15 +1692,8 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
 
         const latestTryStartedAt = (run: StoredWorkflowRun): string => {
           const steps = runs.steps(run.id);
-          const retried = steps.findLast((step) =>
-            steps.some(
-              (earlier) =>
-                earlier.nodeId === step.nodeId &&
-                earlier.attempt === step.attempt - 1 &&
-                (earlier.status === "failed" || earlier.status === "stopped"),
-            ),
-          );
-          return retried?.createdAt ?? run.startedAt;
+          const retried = retriedStepIds(steps);
+          return steps.findLast((step) => retried.has(step.id))?.createdAt ?? run.startedAt;
         };
 
         const noticeFailure = (run: StoredWorkflowRun, status: WorkflowRunEnd["status"], endedAt: Date) => {

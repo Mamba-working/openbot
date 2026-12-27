@@ -57,6 +57,15 @@ export interface StoredWorkflowStep extends WorkflowStep {
   sequence: number;
 }
 
+export function retriedStepIds(steps: readonly WorkflowStep[]): ReadonlySet<string> {
+  const ended = new Set(
+    steps.flatMap((step) =>
+      step.status === "failed" || step.status === "stopped" ? [`${step.nodeId}:${step.attempt}`] : [],
+    ),
+  );
+  return new Set(steps.filter((step) => ended.has(`${step.nodeId}:${step.attempt - 1}`)).map((step) => step.id));
+}
+
 const OPEN_STEP_STATUSES = ["running", "approval"] as const satisfies readonly WorkflowStepStatus[];
 export function isOpenStep(step: Pick<WorkflowStep, "status">): boolean {
   return isOneOf(OPEN_STEP_STATUSES, step.status);
