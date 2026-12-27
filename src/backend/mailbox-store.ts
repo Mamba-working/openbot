@@ -3440,10 +3440,13 @@ export class MailboxStore {
     );
   }
 
-  turnWasInterrupted(agentId: string, turnId: string): boolean {
+  turnStoppedByUser(agentId: string, turnId: string): boolean {
     return this.#state.deliveries.some(
       (delivery) =>
-        delivery.recipientAgentId === agentId && delivery.turnId === turnId && delivery.status === "interrupted",
+        delivery.recipientAgentId === agentId &&
+        delivery.turnId === turnId &&
+        delivery.status === "interrupted" &&
+        delivery.error === null,
     );
   }
 

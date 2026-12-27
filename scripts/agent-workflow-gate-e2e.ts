@@ -48,6 +48,8 @@ const FAKE_REPORT_TURNS = `
 const { existsSync, readFileSync, rmSync } = require("node:fs");
 const PLAN = ${JSON.stringify(reportPlan)};
 const openCalls = new Map();
+threads = process.pid * 1000;
+turns = process.pid * 1000;
 const readPlan = () => (existsSync(PLAN) ? JSON.parse(readFileSync(PLAN, "utf8")) : null);
 const callAll = (threadId, turnId, calls) => {
   openCalls.set(turnId, calls.length);
@@ -127,35 +129,80 @@ await writeFile(
   }),
   { mode: 0o755 },
 );
-const database = new OpenBotDatabase(userData);
-const store = new AgentStore(userData, home, database);
-const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
 let workflows: WorkflowsHandle | null = null;
 let builderId = "";
-const agents = new AgentService({
-  store,
-  mailbox,
-  browser,
-  preferredProvider: "codex",
-  offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),
-  timezone: () => "UTC",
-  channelRemotePerson: (personId) => personId === MEMBER.id,
-  channelPersonAgentLevel: (personId) => (personId === MEMBER.id ? memberLevel : "manage"),
-  personCanAdminister: (personId) => personId !== MEMBER.id,
-  approvalAutomation: {
-    autoApproves: () => true,
-    set: () => Effect.succeed({ defaultAutoApprove: true, autoApproveOverrides: {} }),
-  },
-  workflowTools: () => {
-    assert.ok(workflows, "The workflow service is not ready.");
-    return workflows;
-  },
-});
-
 const approvals: { requestId: string | number; reason: string | null }[] = [];
-agents.on("event", (event) => {
-  if (event.type === "approval") approvals.push({ requestId: event.approval.requestId, reason: event.approval.reason });
-});
+const openAgents = () => {
+  const database = new OpenBotDatabase(userData);
+  const store = new AgentStore(userData, home, database);
+  const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
+  const agents = new AgentService({
+    store,
+    mailbox,
+    browser,
+    preferredProvider: "codex",
+    offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "codex"),
+    timezone: () => "UTC",
+    channelRemotePerson: (personId) => personId === MEMBER.id,
+    channelPersonAgentLevel: (personId) => (personId === MEMBER.id ? memberLevel : "manage"),
+    personCanAdminister: (personId) => personId !== MEMBER.id,
+    approvalAutomation: {
+      autoApproves: () => true,
+      set: () => Effect.succeed({ defaultAutoApprove: true, autoApproveOverrides: {} }),
+    },
+    workflowTools: () => {
+      assert.ok(workflows, "The workflow service is not ready.");
+      return workflows;
+    },
+  });
+
+  agents.on("event", (event) => {
+    if (event.type === "approval")
+      approvals.push({ requestId: event.approval.requestId, reason: event.approval.reason });
+  });
+  return { database, agents };
+};
+let { database, agents } = openAgents();
+const openWorkflows = () =>
+  Effect.runPromise(
+    createWorkflows({
+      store: new WorkflowStore({ database, nextDueAt: workflowScheduleDueAt(() => "UTC") }),
+      runs: new WorkflowRunStore({ database }),
+      github: new WorkflowGitHubStore({ database }),
+      githubApp: () => null,
+      delivery: () => ({ status: "running", turnId: null, error: null }),
+      turnAnswer: () => null,
+      sendHandoff: () => Effect.succeed(`delivery-${crypto.randomUUID()}`),
+      stopDelivery: () => Effect.void,
+      generateText: ({ prompt }) =>
+        prompt.startsWith("Wait")
+          ? Effect.never
+          : Effect.promise(() => waitFor("the turn that started the run to end", () => isIdle(agents, builderId))).pipe(
+              Effect.andThen(
+                prompt.startsWith("Break")
+                  ? Effect.fail({ message: "The prompt is wrong." })
+                  : Effect.succeed("Passed."),
+              ),
+            ),
+      reportToStarter: (end) => agents.reportWorkflowRun(end),
+      notify: () => {},
+      connectionOn: () => false,
+      post: () => Effect.die(new Error("No output step runs in this test.")),
+      changed: () => {},
+      rearm: () => {},
+      timezone: () => "UTC",
+    }),
+  );
+
+async function restart() {
+  if (workflows) await Effect.runPromise(workflows.close());
+  await runCauseEffect(agents.stop());
+  database.close();
+  ({ database, agents } = openAgents());
+  await runCauseEffect(agents.initialize());
+  workflows = await openWorkflows();
+  await Effect.runPromise(workflows.sweep());
+}
 
 async function logged(name: string, before: number) {
   const entry = await waitFor(`${name} tool result`, () => toolLogs()[before]);
@@ -229,35 +276,7 @@ async function stored(workflowId: string) {
 
 try {
   await runCauseEffect(agents.initialize());
-  workflows = await Effect.runPromise(
-    createWorkflows({
-      store: new WorkflowStore({ database, nextDueAt: workflowScheduleDueAt(() => "UTC") }),
-      runs: new WorkflowRunStore({ database }),
-      github: new WorkflowGitHubStore({ database }),
-      githubApp: () => null,
-      delivery: () => ({ status: "running", turnId: null, error: null }),
-      turnAnswer: () => null,
-      sendHandoff: () => Effect.succeed(`delivery-${crypto.randomUUID()}`),
-      stopDelivery: () => Effect.void,
-      generateText: ({ prompt }) =>
-        prompt.startsWith("Wait")
-          ? Effect.never
-          : Effect.promise(() => waitFor("the turn that started the run to end", () => isIdle(agents, builderId))).pipe(
-              Effect.andThen(
-                prompt.startsWith("Break")
-                  ? Effect.fail({ message: "The prompt is wrong." })
-                  : Effect.succeed("Passed."),
-              ),
-            ),
-      reportToStarter: (end) => agents.reportWorkflowRun(end),
-      notify: () => {},
-      connectionOn: () => false,
-      post: () => Effect.die(new Error("No output step runs in this test.")),
-      changed: () => {},
-      rearm: () => {},
-      timezone: () => "UTC",
-    }),
-  );
+  workflows = await openWorkflows();
   const agent = await runCauseEffect(
     agents.createAgent({
       name: "Builder",
@@ -626,6 +645,19 @@ try {
       (await stored(sharedFlow.workflowId))?.title === "Shared",
     JSON.stringify(memberCalls),
   );
+
+  memberLevel = "manage";
+  planReport({ calls: [{ tool: "run_workflow", args: { workflowId: tests.workflowId } }], holdsTurn: true });
+  at = toolLogs().length;
+  await runCauseEffect(
+    agents.startTask({ agentId: agent.id, text: callText("run_workflow", { workflowId: waits.workflowId }) }, PERSON),
+  );
+  await waitFor("the run of the side thread", () => toolLogs()[at]);
+  await restart();
+  const afterRestart = await logged("run after a restart", at + 1);
+  await threadsIdle(agent.id);
+  await runsEnded(tests.workflowId);
+  pass("A report continues a request whose turn a restart cut off", afterRestart.success, afterRestart.text);
 
   report.passed = true;
 } catch (error) {

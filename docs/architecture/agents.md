@@ -2613,7 +2613,7 @@ workflow with the access of the people who asked, for example to run the next te
 turn can already read a run and then change a workflow, so this gives outside text no new way in. The key of the new
 run keeps the turn of the person's message as `requestTurnId`, and `Workflows.startRun` refuses a run from a report
 turn when the request has `MAX_RUNS_IN_REQUEST` runs. A report of a run that was stopped, or that a turn started that
-was stopped, cannot use these tools. A message that the person sends into a report turn starts a new request.
+the user stopped, cannot use these tools. A turn that a restart cut off is not a stop. A message that the person sends into a report turn starts a new request.
 
 The short answer of a single task shows in the main chat at once, and its report also wakes the agent
 (#32278), because only the agent knows whether its work waited for that answer. The key

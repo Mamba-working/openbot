@@ -5078,7 +5078,7 @@ export class OpenBotToolRouter {
     if (!starter || starters.length < reports.length) return null;
     if (
       reports.some(({ status }) => status === "stopped") ||
-      starters.some((started) => this.#mailbox.turnWasInterrupted(agentId, started.turnId))
+      starters.some((started) => this.#mailbox.turnStoppedByUser(agentId, started.turnId))
     )
       return "stopped";
     return { requestTurnId: requestTurnOf(starter) };
