@@ -3939,7 +3939,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
       waitsForHeldBackup: (agentId) => this.#waitsForHeldBackup(agentId),
       agentsWithPoolRoom: this.#agentsWithPoolRoom(),
       workingAgentIds: this.#workingAgentIds(),
-      silentTurns: this.#silentTurns.current(),
+      silentTurns: this.#silentTurns.read(),
     });
     for (const { agentId } of snapshot.workingAgents ?? []) this.#readWorkingAgentIds.add(agentId);
     return snapshot;
@@ -10258,6 +10258,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     const agent = this.#store.get(agentId);
     if (!agent) return;
     const account = this.#drain.accountForTurn(agentId, turnId) ?? runAccountOf(this.#threadAgent(agent, threadId));
+    if (!ProviderAccounts.signInCoversAccount(account.provider)) return;
     const key = runAccountKey(account);
     if (this.#accountsThatAnswered.has(key)) return;
     this.#accountsThatAnswered.add(key);
@@ -12565,6 +12566,7 @@ export class AgentService extends EventEmitter<AgentServiceEvents> {
     this.#announcedPoolRoom = (snapshot.agentsWithPoolRoom ?? []).join();
     this.#announcedWorkingAgentIds = new Set((snapshot.workingAgents ?? []).map(({ agentId }) => agentId));
     this.#readWorkingAgentIds.clear();
+    this.#silentTurns.announced(snapshot.silentTurns ?? []);
     this.#emit({ type: "runtime-snapshot", snapshot });
   }
 

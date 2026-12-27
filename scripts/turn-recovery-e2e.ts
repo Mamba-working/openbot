@@ -31,6 +31,8 @@ const OTHER_MODEL = "claude-sonnet-5-5";
 const NOTICE_MS = 600;
 const SLOW_STOP_MS = 800;
 const QUIET_MS = 2_000;
+const SLOW_CHECK_NOTICE_MS = 4_000;
+const OUTPUT_BEFORE_NEXT_CHECK_MS = 4_500;
 const ENDED_STATUSES: ReadonlySet<string> = new Set(["completed", "failed", "interrupted", "cancelled"]);
 const RESETS_AT = Math.floor(Date.now() / 1_000) + 3 * 3_600;
 
@@ -42,6 +44,7 @@ type Mode =
   | "work-then-silent"
   | "thinking"
   | "late-output"
+  | "output-before-next-check"
   | "limit-with-reset"
   | "limit-without-reset"
   | "clear";
@@ -115,6 +118,9 @@ const modes = {
     later(${QUIET_MS}, () => say([{ type: "text", text: "Late text." }]));
     later(${QUIET_MS + 500}, answer);
   },
+  "output-before-next-check": () => {
+    later(${OUTPUT_BEFORE_NEXT_CHECK_MS}, () => startTool());
+  },
   "limit-with-reset": () => limit(${RESETS_AT}),
   "limit-without-reset": () => limit(null),
   clear: (message) => result({ subtype: "success", is_error: false, result: "", local_command: "clear", user_message_uuid: message.uuid }),
@@ -181,7 +187,7 @@ function turnsOf(name: string): TurnRecord[] {
   return readJsonLines<TurnRecord>(turnLog).filter((turn) => turn.name === name);
 }
 
-function openService() {
+function openService(turnSilenceNoticeMs = NOTICE_MS) {
   const database = new OpenBotDatabase(userData);
   const store = new AgentStore(userData, home, database);
   const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
@@ -191,7 +197,7 @@ function openService() {
     browser,
     preferredProvider: "claude",
     offProviders: AGENT_PROVIDERS.filter((provider) => provider !== "claude"),
-    turnSilenceNoticeMs: NOTICE_MS,
+    turnSilenceNoticeMs,
     clientFactory: (_provider, cli) => new TurnRecoveryStandIn(new ClaudeAgentClient(cli), CLAUDE_MODEL),
   });
   const events: AgentEvent[] = [];
@@ -244,6 +250,7 @@ function openService() {
     );
   return {
     agents,
+    events,
     store,
     silent,
     held,
@@ -497,6 +504,34 @@ async function limitHoldsTheMessage(first: Service) {
   }
 }
 
+async function outputBeforeTheNextCheckEndsTheReadNotice() {
+  const name = "case-read-notice";
+  const service = openService(SLOW_CHECK_NOTICE_MS);
+  try {
+    await runCauseEffect(service.agents.initialize());
+    const agentId = await service.create(name);
+    setMode(name, "output-before-next-check");
+    await service.send(agentId, name);
+    await waitFor("the notice in a snapshot that a client reads", () => service.silent(agentId));
+    const eventsBefore = service.events.length;
+    const snapshots = () =>
+      service.events
+        .slice(eventsBefore)
+        .flatMap((event) => (event.type === "runtime-snapshot" ? [event.snapshot.silentTurns ?? []] : []));
+    await waitFor("the turn to work again", () => service.silent(agentId) === undefined);
+    await waitFor("a snapshot with no notice", () => snapshots().at(-1)?.length === 0);
+    const sent = snapshots().length;
+    await new Promise((done) => setTimeout(done, SLOW_CHECK_NOTICE_MS / 2));
+    pass(
+      "Output before the next check ends the notice that a client read, and the check does not repeat the snapshot",
+      snapshots().length === sent,
+      snapshots(),
+    );
+  } finally {
+    await service.close();
+  }
+}
+
 async function limitWithoutResetHoldsTheMessage() {
   const service = openService();
   try {
@@ -615,6 +650,7 @@ try {
   ]);
   await limitHoldsTheMessage(service);
   await limitWithoutResetHoldsTheMessage();
+  await outputBeforeTheNextCheckEndsTheReadNotice();
   await pausedRoutineStartsAgainAfterTheFirstAnswer();
   report.passed = true;
 } catch (error) {

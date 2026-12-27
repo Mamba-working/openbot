@@ -850,7 +850,8 @@ try {
       requestWaits: (requestId: RequestId) => registry.requestWaits(requestId),
       signInWaits: new ProviderSignInWaits(() => true),
     });
-    const store = createRequestReminderStore(join(root, "request-reminders.json"));
+    const storePath = join(root, "request-reminders.json");
+    let store = createRequestReminderStore(storePath);
     const remoteReminders: RequestReminder[] = [];
     const computerReminders: Promise<void>[] = [];
     let remoteState: "online" | "offline" = "online";
@@ -877,6 +878,11 @@ try {
         },
         now: () => clock.now,
       });
+    const restart = async () => {
+      store = createRequestReminderStore(storePath);
+      await runCauseEffect(store.load());
+      return start();
+    };
     const awake = async (ms: number): Promise<void> => {
       for (const end = clock.now + ms; clock.now < end; ) {
         clock.now = Math.min(clock.now + REQUEST_REMINDER_CHECK_MS, end);
@@ -920,9 +926,10 @@ try {
       providerAnswers,
       registry,
       remote,
-      store,
+      savedRequests: () => store.get().requests,
       remoteReminders,
       start,
+      restart,
       awake,
       asleep,
       ask,
@@ -1178,7 +1185,7 @@ try {
     const { question, snapshot } = reminderQuestion(70);
     const count = () => fixture.remoteReminders.length;
     const saved = async (matches: (requests: { sent: number }[]) => boolean) => {
-      while (!matches(fixture.store.get().requests)) await new Promise((resolve) => setImmediate(resolve));
+      while (!matches(fixture.savedRequests())) await new Promise((resolve) => setImmediate(resolve));
     };
     let stop = fixture.start();
     fixture.remote.emit("agent", "joined-server", question);
@@ -1188,7 +1195,8 @@ try {
     await saved((requests) => requests[0]?.sent === 1);
     const savedText = await readFile(join(root, "request-reminders.json"), "utf8");
     assert.ok(!savedText.includes("Which one?"), "The saved file has the text of the question.");
-    stop = fixture.start();
+    stop = await fixture.restart();
+    assert.equal(fixture.savedRequests()[0]?.sent, 1, "The restart did not load the saved reminder.");
     fixture.remote.emit("receivedRuntimeSnapshot", "joined-server", snapshot(true));
     await fixture.awake(60 * 60_000);
     assert.equal(count(), 1, "The restart sent the first reminder again.");

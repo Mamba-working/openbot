@@ -26,6 +26,7 @@ export class SilentTurns {
   #checkedAt = 0;
   #awakeSince = 0;
   #announced = "[]";
+  readonly #read = new Set<string>();
 
   constructor(sources: SilentTurnSources) {
     this.#sources = sources;
@@ -53,10 +54,20 @@ export class SilentTurns {
       .map(({ agentId, turnId, since, retry }) => ({ agentId, turnId, since, retry }));
   }
 
+  read(): AgentRuntimeSilentTurn[] {
+    const current = this.current();
+    this.#read.add(JSON.stringify(current));
+    return current;
+  }
+
+  announced(turns: readonly AgentRuntimeSilentTurn[]): void {
+    this.#announced = JSON.stringify(turns);
+    this.#read.clear();
+  }
+
   dispose(): void {
     if (this.#timer) clearInterval(this.#timer);
     this.#timer = null;
-    this.#announced = "[]";
   }
 
   #check(): void {
@@ -64,10 +75,7 @@ export class SilentTurns {
     if (now - this.#checkedAt > this.#intervalMs * SLEEP_GAP_INTERVALS) this.#awakeSince = now;
     this.#checkedAt = now;
     const current = JSON.stringify(this.current());
-    if (current !== this.#announced) {
-      this.#announced = current;
-      this.#sources.changed();
-    }
+    if ([this.#announced, ...this.#read].some((sent) => sent !== current)) this.#sources.changed();
     if (!this.#sources.running()) this.dispose();
   }
 }
