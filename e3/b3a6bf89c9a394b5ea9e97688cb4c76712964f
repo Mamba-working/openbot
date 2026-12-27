@@ -1,0 +1,32 @@
+scripts/provider-fakes/agents/kiro-late-model-config.ts
+  s_ef4703dce0bd43::t_8b4c6f00eb4739 1-104
+scripts/kiro-late-model-config-e2e.ts
+  s_ef4703dce0bd43::t_2cca80f00204c8 1-109,111-128
+  s_ef4703dce0bd43::t_474b7328ff5c97 110
+changelog.d/fix-kiro-acp-reasoning-efforts.md
+  s_ef4703dce0bd43::t_3b4c038fb09df5 1-4
+package.json
+  s_ef4703dce0bd43::t_63dc7ca3a7ac13 313
+src/backend/acp-configuration.ts
+  s_ef4703dce0bd43::t_a5ad85bc26d914 16,47-48,87,100-103,125-126,137-152,249,265-288
+src/backend/acp-flavor.ts
+  s_ef4703dce0bd43::t_5aa731572db3fc 200-201,1160-1167,1233-1234
+src/backend/provider-drivers.ts
+  s_ef4703dce0bd43::t_524e59942f456c 1830,1836,1843
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "e3b3a6bf89c9a394b5ea9e97688cb4c76712964f",
+  "prompts": {},
+  "sessions": {
+    "s_ef4703dce0bd43": {
+      "agent_id": {
+        "tool": "kiro-cli",
+        "id": "00e6f3c5-b55a-4cc7-8534-eaf5bb2200f7",
+        "model": "claude-opus-5.5"
+      },
+      "human_author": "wuyifei <wuyifei@base.ctripsmartdns.com>"
+    }
+  }
+}
