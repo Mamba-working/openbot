@@ -166,9 +166,14 @@ const { createPendingSendStore }: { createPendingSendStore(saving: "restore"): S
 const {
   deliverPendingChannelSend,
   heldSendsMover,
+  pendingSendServer,
 }: {
   deliverPendingChannelSend(commands: ChannelCommands, send: OutgoingSend): Promise<SendResult>;
   heldSendsMover(controller: HeldSendsController, serverId: string): (() => void) | undefined;
+  pendingSendServer(
+    server: { state: "online"; compatibility: { capabilities: string[] } },
+    connectedHere: boolean,
+  ): { online: boolean; repeatSafe: boolean | null };
 } = await import(pathToFileURL(HELD_SENDS).href);
 const { channelDraftId }: { channelDraftId(parentChannelId: string): string } = await import(
   pathToFileURL(DRAFT_THREADS).href
@@ -595,6 +600,27 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       restarted.setOnline(true);
       assert.deepEqual(restarted.states(), ["kept:failed"]);
       assert.equal(restarted.host.attempts, 0);
+    },
+  },
+  {
+    name: "A tab without the connection does not stop a message that the tab with the connection sends",
+    run: async () => {
+      const connected = new Client(new Host(true));
+      connected.setOnline(true);
+      connected.host.loseNextReply = true;
+      connected.write("in flight");
+      const other = createPendingSendStore("restore");
+      other.connect({
+        accountId: ACCOUNT_ID,
+        server: () => pendingSendServer({ state: "online", compatibility: { capabilities: [] } }, false),
+        send: () => assert.fail("The tab without the connection sent."),
+      });
+      assert.equal(other.list(TARGET)[0]?.state, "waiting");
+      await waitFor("the connection is lost", () => connected.states()[0] === "in flight:held");
+      connected.setOnline(true);
+      await waitFor("the message arrives", () => connected.states()[0] === "in flight:sent");
+      assert.deepEqual(connected.host.messages, ["in flight"]);
+      other.connect(null);
     },
   },
   {

@@ -14,8 +14,8 @@ import { composerDraftKey, typedPromptAnswersRequest } from "./conversation-keys
 import type { ComposerDraft, SendMessageResult } from "./conversation-types";
 import type { PendingSend, PendingSendServer } from "./stores/pending-send-store";
 
-export function pendingSendServer(server: ServerSummary | undefined): PendingSendServer {
-  const online = server?.state === "online" && !server.capabilitiesPending;
+export function pendingSendServer(server: ServerSummary | undefined, connectedHere = true): PendingSendServer {
+  const online = connectedHere && server?.state === "online" && !server.capabilitiesPending;
   const capabilities = online ? server.compatibility?.capabilities : undefined;
   return { online, repeatSafe: capabilities ? capabilities.includes(TEAM_MESSAGE_CLIENT_ID_CAPABILITY) : null };
 }

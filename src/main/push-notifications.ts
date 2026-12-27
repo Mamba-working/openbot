@@ -1086,6 +1086,7 @@ function heldEventUnseen(
     return threadUnread(event.turn.agentId, report?.taskId ?? event.taskId);
   }
   if (event.type === "provider-sign-in-wait") return true;
+  if (event.type === "routine-paused") return (reads[event.agentId]?.unreadCount ?? 0) > 0;
   if (event.type !== "turn-completed") return true;
   if (event.status !== "completed") {
     return snapshot.failedTurns.some((failed) => failed.agentId === event.agentId && failed.turnId === event.turnId);

@@ -955,7 +955,11 @@ function WebWorkspaceFrame(props: WebWorkspaceProps) {
   const creditPictures = creditServerPictures(servers, () => null);
   const server = createMemo(() => servers().find((item) => item.active));
   createEffect(
-    () => ({ accountId: props.accountId, activeId: server()?.id, active: pendingSendServer(server()) }),
+    () => ({
+      accountId: props.accountId,
+      activeId: server()?.id,
+      active: pendingSendServer(server(), workspace.state.status === "online"),
+    }),
     ({ accountId, activeId, active }) => {
       controller.pendingSends.connect({
         accountId,
