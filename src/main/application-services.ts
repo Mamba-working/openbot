@@ -3637,7 +3637,7 @@ export async function createApplicationServices({
     agentActivity: () => service.agentActivity(),
     getLocalAttention: (agentId) => service.getLocalAttention(agentId),
     respondToLocalAttention: (agentId, input) => service.respondToLocalAttention(agentId, input),
-    delivery: lookupDelivery,
+    delivery: (id) => mailbox.deliveryForScripts(id),
     ...turnHistory,
     updateAgent: service.updateAgent.bind(service),
     clearAgentContext: service.clearAgentContext.bind(service),
