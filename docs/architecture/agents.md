@@ -1534,8 +1534,9 @@ changed, on this computer and on a joined host.
   while the page is open. A click on the canvas, reduced motion or an agent that the catalog does not
   know stops or skips the play. `workflows-v1` still sends only `workflowId`, and its decoder drops
   the agent id, so a joined desktop reloads the graph with no play.
-- As for channels, only a person's message can use `edit_workflow`, `delete_workflow`,
-  `run_workflow`, in the agent's own chat or in a side thread that the person opened or branched
+- As for channels, only a person's message, or the report of a run that it started (see
+  `workflowRunReport` below), can use `edit_workflow`, `delete_workflow`, `run_workflow`, in the
+  agent's own chat or in a side thread that the person opened or branched
   (`AgentTasks.isPersonThread`: origin `user`, no routine, no messaging link or channel). A routine or
   workflow run, an external chat, a thread that the agent started or an agent message gets a tool
   failure: a run can carry text from outside, such as a webhook body, and a run can send messages and
@@ -2606,6 +2607,13 @@ times. The message has the title and the status but no output: the agent reads t
 `read_workflow_runs`, which checks the access of the requesters. A run that ends inside the tool call sends no
 report, because the tool result has the status. The report of a done run can end with `routine_no_update`, and
 a report turn starts no plan continuation. A run of only one step (`only`) sends no report.
+
+A report of a done or failed run continues the request of the person (#42780): its turn can run, change or delete a
+workflow with the access of the people who asked, for example to run the next test or to fix the workflow. A person's
+turn can already read a run and then change a workflow, so this gives outside text no new way in. The key of the new
+run keeps the turn of the person's message as `requestTurnId`, and `Workflows.startRun` refuses a run from a report
+turn when the request has `MAX_RUNS_IN_REQUEST` runs. A report of a run that was stopped, or that a turn started that
+was stopped, cannot use these tools. A message that the person sends into a report turn starts a new request.
 
 The short answer of a single task shows in the main chat at once, and its report also wakes the agent
 (#32278), because only the agent knows whether its work waited for that answer. The key

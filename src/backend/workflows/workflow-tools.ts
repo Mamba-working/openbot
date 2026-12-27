@@ -70,6 +70,7 @@ export type WorkflowTools = Pick<
   | "remove"
   | "saveGraph"
   | "startRun"
+  | "runStarter"
   | "agentRunWorks"
   | "runStep"
   | "runs"
@@ -897,7 +898,7 @@ function compactRun(detail: WorkflowRunDetail, stepNodes: StepNodes, saved: Save
 }
 
 const RUN_REPORT_FOLLOWS =
-  "OpenBot starts a new turn for you when this run ends. Do not poll it. Do the rest of the request, tell the user that the workflow runs, and end your turn.";
+  "OpenBot starts a new turn for you when this run ends. Do not poll it. Do what does not need its result, tell the user that the workflow runs, and end your turn. Do the steps that need its result in the new turn.";
 
 export const handleWorkflowTool = Effect.fn("WorkflowTools.handle")(function* (
   tool: string,

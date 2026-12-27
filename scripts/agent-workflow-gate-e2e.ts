@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -12,7 +12,7 @@ import { makePass } from "./e2e-report";
 import { fakeCodexProgram } from "./provider-fakes/codex-app-server";
 import { idleAgentBrowser as browser } from "./provider-fakes/host";
 import type { ToolLog } from "./provider-fakes/tool-calls";
-import { waitFor, waitForIdle } from "./wait-for";
+import { isIdle, waitFor, waitForIdle } from "./wait-for";
 
 const OUT = resolve(import.meta.dirname, "../.openbot-build/agent-workflow-gate-e2e");
 const root = await mkdtemp(join(tmpdir(), "openbot-workflow-gate-"));
@@ -20,6 +20,7 @@ const userData = join(root, "user-data");
 const home = join(root, "home");
 const fakeCodex = join(root, "codex");
 const fakeLog = join(root, "codex.jsonl");
+const reportPlan = join(root, "report-plan.json");
 
 process.env.HOME = home;
 process.env.CODEX_HOME = join(home, ".codex");
@@ -41,6 +42,49 @@ const CALL_MARK = "WORKFLOW-CALL";
 const PERSON = { id: "local", name: "Alex" };
 const MEMBER = { id: "member-remote", name: "Sam" };
 const REFUSAL = "Only a person's message";
+const STOPPED = "The user stopped this work";
+const REPORT_MARK = "Workflow report from OpenBot";
+const FAKE_REPORT_TURNS = `
+const { existsSync, readFileSync, rmSync } = require("node:fs");
+const PLAN = ${JSON.stringify(reportPlan)};
+const openCalls = new Map();
+const readPlan = () => (existsSync(PLAN) ? JSON.parse(readFileSync(PLAN, "utf8")) : null);
+const callAll = (threadId, turnId, calls) => {
+  openCalls.set(turnId, calls.length);
+  calls.forEach(({ tool, args }, index) => {
+    const id = "report-tool-" + turnId + "-" + index;
+    waiting.set(id, { threadId, turnId });
+    write({ id, method: "item/tool/call", params: { threadId, turnId, callId: "report-call-" + turnId + "-" + index, namespace: "openbot", tool: "tool_call", arguments: { name: "openbot." + tool, arguments: args } } });
+  });
+};
+`;
+const ON_REPORT_TURN = `
+    const plan = readPlan();
+    if (plan && message.method === "turn/start" && inputText(message).includes(${JSON.stringify(REPORT_MARK)})) {
+      if (!plan.always) rmSync(PLAN);
+      callAll(message.params.threadId, startTurn(message), plan.calls);
+      continue;
+    }
+    if (message.method === "turn/steer" && openCalls.has(message.params.expectedTurnId)) {
+      const { threadId, expectedTurnId: turnId, input } = message.params;
+      reply(message, { turnId });
+      const item = { type: "userMessage", id: "user-" + turnId, content: input };
+      write({ method: "item/started", params: { threadId, turnId, item } });
+      write({ method: "item/completed", params: { threadId, turnId, item } });
+      const { __tool, ...args } = markedCall(inputText(message));
+      callAll(threadId, turnId, [{ tool: __tool, args }]);
+      continue;
+    }
+    const caller = message.method ? undefined : waiting.get(message.id);
+    if (caller && (openCalls.has(caller.turnId) || plan?.holdsTurn)) {
+      waiting.delete(message.id);
+      log({ turnId: caller.turnId, result: message.result ?? null, error: message.error ?? null });
+      const open = (openCalls.get(caller.turnId) ?? 0) - 1;
+      openCalls.set(caller.turnId, open);
+      if (open === 0) finish(caller.threadId, caller.turnId);
+      continue;
+    }
+`;
 let memberLevel: AgentAccessLevel = "chat";
 
 interface WorkflowToolArgs {
@@ -50,8 +94,16 @@ interface WorkflowToolArgs {
   ops?: (
     | { op: "add"; ref: string; kind: "trigger"; fields: { trigger: "manual" } }
     | { op: "add"; ref: string; kind: "agent"; fields: { agentId: string } }
-    | { op: "update"; node: string; fields: { schedule: { kind: string } } }
+    | { op: "add"; ref: string; kind: "llm"; fields: { prompt: string } }
+    | { op: "update"; node: string; fields: { schedule: { kind: string } } | { prompt: string } }
   )[];
+  fromNodeId?: string;
+}
+
+interface ReportPlan {
+  calls: { tool: string; args: WorkflowToolArgs }[];
+  always?: true;
+  holdsTurn?: true;
 }
 
 const toolLogs = () => readJsonLines<ToolLog>(fakeLog);
@@ -65,11 +117,21 @@ const report: {
 
 const pass = makePass(report.checks);
 
-await writeFile(fakeCodex, fakeCodexProgram({ logPath: fakeLog, callMark: CALL_MARK }), { mode: 0o755 });
+await writeFile(
+  fakeCodex,
+  fakeCodexProgram({
+    logPath: fakeLog,
+    callMark: CALL_MARK,
+    setup: FAKE_REPORT_TURNS,
+    onMessage: ON_REPORT_TURN,
+  }),
+  { mode: 0o755 },
+);
 const database = new OpenBotDatabase(userData);
 const store = new AgentStore(userData, home, database);
 const mailbox = new MailboxStore(userData, store.sharedRoot, store.database);
 let workflows: WorkflowsHandle | null = null;
+let builderId = "";
 const agents = new AgentService({
   store,
   mailbox,
@@ -177,7 +239,17 @@ try {
       turnAnswer: () => null,
       sendHandoff: () => Effect.succeed(`delivery-${crypto.randomUUID()}`),
       stopDelivery: () => Effect.void,
-      generateText: () => Effect.fail({ message: "No model step runs in this test." }),
+      generateText: ({ prompt }) =>
+        prompt.startsWith("Wait")
+          ? Effect.never
+          : Effect.promise(() => waitFor("the turn that started the run to end", () => isIdle(agents, builderId))).pipe(
+              Effect.andThen(
+                prompt.startsWith("Break")
+                  ? Effect.fail({ message: "The prompt is wrong." })
+                  : Effect.succeed("Passed."),
+              ),
+            ),
+      reportToStarter: (end) => agents.reportWorkflowRun(end),
       notify: () => {},
       connectionOn: () => false,
       post: () => Effect.die(new Error("No output step runs in this test.")),
@@ -196,6 +268,7 @@ try {
     }),
   );
   await waitForIdle(agents, agent.id);
+  builderId = agent.id;
 
   const created = await callFromChat("create from the person", agent.id, "edit_workflow", {
     title: "Gate check",
@@ -390,6 +463,168 @@ try {
     "A person's message can delete a workflow after the approval",
     removed.success && (await stored(workflowId)) === null,
     removed.text,
+  );
+
+  const planReport = (plan: ReportPlan) => writeFileSync(reportPlan, JSON.stringify(plan));
+  const promptWorkflow = async (title: string, prompt: string) => {
+    const made = await callFromChat(`create ${title}`, agent.id, "edit_workflow", {
+      title,
+      ops: [{ op: "add", ref: "ask", kind: "llm", fields: { prompt } }],
+    });
+    assert.ok(made.success, made.text);
+    return z.object({ workflowId: z.string(), ids: z.object({ ask: z.string() }) }).parse(JSON.parse(made.text));
+  };
+  const runsOf = async (id: string) => {
+    assert.ok(workflows);
+    return (await Effect.runPromise(workflows.runs({ workflowId: id, limit: 50 }))).runs.map(({ run }) => run);
+  };
+  const runsEnded = (id: string) =>
+    waitFor(
+      "the runs to end",
+      async () =>
+        (await runsOf(id)).every(({ status }) => status !== "running" && status !== "stopping") &&
+        isIdle(agents, agent.id),
+    );
+
+  const tests = await promptWorkflow("Test cases", "Check the case.");
+  planReport({ calls: [{ tool: "run_workflow", args: { workflowId: tests.workflowId } }] });
+  let at = toolLogs().length;
+  await callFromChat("first test run", agent.id, "run_workflow", { workflowId: tests.workflowId });
+  const secondRun = await logged("second test run from the report", at + 1);
+  await runsEnded(tests.workflowId);
+  pass(
+    "The report of a run can start the next run of the person's request",
+    secondRun.success && (await runsOf(tests.workflowId)).length === 2,
+    secondRun.text,
+  );
+
+  const broken = await promptWorkflow("Broken", "Break here.");
+  planReport({
+    calls: [
+      {
+        tool: "edit_workflow",
+        args: {
+          workflowId: broken.workflowId,
+          ops: [{ op: "update", node: broken.ids.ask, fields: { prompt: "Fixed." } }],
+        },
+      },
+    ],
+  });
+  at = toolLogs().length;
+  await callFromChat("run that fails", agent.id, "run_workflow", { workflowId: broken.workflowId });
+  const fixed = await logged("fix from the report", at + 1);
+  await runsEnded(broken.workflowId);
+  assert.ok(workflows);
+  const fixedGraph = (await Effect.runPromise(workflows.get(broken.workflowId))).graph;
+  pass(
+    "The report of a failed run can fix the workflow",
+    fixed.success && JSON.stringify(fixedGraph).includes("Fixed."),
+    fixed.text,
+  );
+
+  const loop = await promptWorkflow("Loop", "Check the case.");
+  const loopCall = { tool: "run_workflow", args: { workflowId: loop.workflowId } };
+  planReport({ calls: [loopCall, loopCall, loopCall, loopCall], always: true });
+  at = toolLogs().length;
+  await callFromChat("run that never stops", agent.id, "run_workflow", { workflowId: loop.workflowId });
+  await waitFor("each report turn of the loop", () => toolLogs().length === at + 1 + 10 * 4);
+  await runsEnded(loop.workflowId);
+  rmSync(reportPlan);
+  const refusedRuns = toolLogs()
+    .slice(at)
+    .filter((entry) => JSON.stringify(entry.result).includes("at most 10 workflow runs"));
+  pass(
+    "One request starts at most 10 runs, also when each report starts several",
+    (await runsOf(loop.workflowId)).length === 10 && refusedRuns.length === 31,
+    `${(await runsOf(loop.workflowId)).length} runs, ${refusedRuns.length} refused`,
+  );
+  const afterLimit = await callFromChat("run after the limit", agent.id, "run_workflow", {
+    workflowId: loop.workflowId,
+  });
+  await runsEnded(loop.workflowId);
+  pass("A new message can run the workflow after the limit", afterLimit.success, afterLimit.text);
+
+  const waits = await promptWorkflow("Waits", "Wait for the person.");
+  const waitsCall = { tool: "run_workflow", args: { workflowId: waits.workflowId } };
+  planReport({ calls: [waitsCall] });
+  at = toolLogs().length;
+  await callFromChat("run to stop", agent.id, "run_workflow", { workflowId: waits.workflowId });
+  const [openRun] = await runsOf(waits.workflowId);
+  assert.ok(openRun);
+  await Effect.runPromise(workflows.stopRun(openRun.id));
+  const afterStoppedRun = await logged("run after a stopped run", at + 1);
+  await runsEnded(waits.workflowId);
+  pass(
+    "The report of a run that the person stopped cannot start a run",
+    !afterStoppedRun.success && afterStoppedRun.text.includes(STOPPED) && (await runsOf(waits.workflowId)).length === 1,
+    afterStoppedRun.text,
+  );
+
+  planReport({ calls: [{ tool: "run_workflow", args: { workflowId: tests.workflowId } }], holdsTurn: true });
+  at = toolLogs().length;
+  await runCauseEffect(
+    agents.sendMessage({ agentId: agent.id, text: callText("run_workflow", { workflowId: tests.workflowId }) }, PERSON),
+  );
+  const beforeStop = await waitFor("the run of the turn to stop", () => toolLogs()[at]);
+  await runCauseEffect(agents.interrupt(agent.id, beforeStop.turnId));
+  const afterStoppedTurn = await logged("run after a stopped turn", at + 1);
+  await runsEnded(tests.workflowId);
+  pass(
+    "A report does not continue a request whose turn the person stopped",
+    !afterStoppedTurn.success && afterStoppedTurn.text.includes(STOPPED),
+    afterStoppedTurn.text,
+  );
+
+  planReport({ calls: [] });
+  at = toolLogs().length;
+  await runCauseEffect(
+    agents.sendMessage({ agentId: agent.id, text: callText("run_workflow", { workflowId: tests.workflowId }) }, PERSON),
+  );
+  const firstTurn = (await waitFor("the run before a message", () => toolLogs()[at])).turnId;
+  const reportTurn = await waitFor("the open report turn", async () => {
+    const { activeTurnId } = await runCauseEffect(agents.readConversation(agent.id));
+    return activeTurnId !== firstTurn && activeTurnId;
+  });
+  await runCauseEffect(
+    agents.sendMessage({ agentId: agent.id, text: callText("run_workflow", { workflowId: tests.workflowId }) }, PERSON),
+  );
+  const joined = await logged("run from a message in the report turn", at + 1);
+  await runsEnded(tests.workflowId);
+  pass(
+    "A person's message that joins a report turn can run a workflow there",
+    joined.success && toolLogs()[at + 1]?.turnId === reportTurn,
+    joined.text,
+  );
+
+  const shared = await callFromChat("create a member workflow", agent.id, "edit_workflow", {
+    title: "Shared",
+    ops: [
+      { op: "add", ref: "step", kind: "agent", fields: { agentId: agent.id } },
+      { op: "add", ref: "ask", kind: "llm", fields: { prompt: "Check the case." } },
+    ],
+  });
+  const sharedFlow = z
+    .object({ workflowId: z.string(), ids: z.object({ ask: z.string() }) })
+    .parse(JSON.parse(shared.text));
+  const sharedRun = { workflowId: sharedFlow.workflowId, fromNodeId: sharedFlow.ids.ask };
+  memberLevel = "chat";
+  planReport({
+    calls: [
+      { tool: "edit_workflow", args: { workflowId: sharedFlow.workflowId, title: "Changed by a member" } },
+      { tool: "run_workflow", args: sharedRun },
+    ],
+  });
+  at = toolLogs().length;
+  await callFromChat("run from a member who only chats", agent.id, "run_workflow", sharedRun, MEMBER);
+  await waitFor("both calls of the member's report turn", () => toolLogs().length === at + 3);
+  const memberCalls = [await logged("member call 1", at + 1), await logged("member call 2", at + 2)];
+  await runsEnded(sharedFlow.workflowId);
+  pass(
+    "The report of a member's run keeps the access of the member",
+    memberCalls.some((call) => !call.success && call.text.includes("does not manage")) &&
+      memberCalls.some((call) => call.success && call.text.includes("runId")) &&
+      (await stored(sharedFlow.workflowId))?.title === "Shared",
+    JSON.stringify(memberCalls),
   );
 
   report.passed = true;

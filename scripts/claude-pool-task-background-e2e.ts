@@ -275,6 +275,7 @@ const workflowTools: WorkflowTools = {
   remove: unusedInCheck,
   saveGraph: unusedInCheck,
   startRun: unusedInCheck,
+  runStarter: () => null,
   agentRunWorks: () => false,
   runStep: unusedInCheck,
   runs: unusedInCheck,

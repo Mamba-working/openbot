@@ -186,7 +186,7 @@ import { REPEATABLE_GITHUB_ACTIONS, type WorkflowGitHubApi } from "./workflow-gi
 import type { WaitingGitHubDelivery, WorkflowGitHubStore } from "./workflow-github-store";
 import { nodeTimezone } from "./workflow-graph";
 import { publicQueuedEvent, type QueuedTriggerSource, type StoredQueuedEvent } from "./workflow-queue-store";
-import { agentRunKey, type WorkflowRunStarter } from "./workflow-run-starter";
+import { agentRunKey, MAX_RUNS_IN_REQUEST, type WorkflowRunStarter } from "./workflow-run-starter";
 import {
   isOpenRun,
   isOpenStep,
@@ -332,6 +332,8 @@ export interface WorkflowRunEnd {
   endedAt: string;
   stepKinds: WorkflowNodeKind[];
 }
+
+const REQUEST_RUN_LIMIT_TEXT = `One request of the user can start at most ${MAX_RUNS_IN_REQUEST} workflow runs without a new message. Do not retry in this turn: tell the user what the runs gave and what is left, and ask them to send a message to continue.`;
 
 export interface StartedWorkflowRunEnd {
   starter: WorkflowRunStarter;
@@ -495,6 +497,7 @@ interface WorkflowsShape {
     runInput?: string,
     starter?: WorkflowRunStarter,
   ): Effect.Effect<WorkflowRunDetail, WorkflowFailed>;
+  runStarter(runId: string): WorkflowRunStarter | null;
   agentRunWorks(agentId: string, taskId: string | null, turnIds: ReadonlySet<string> | null): boolean;
   startScheduled(start: ScheduledWorkflowStart): Effect.Effect<void, WorkflowFailed>;
   receiveWebhook(delivery: WorkflowWebhookDelivery): Effect.Effect<WorkflowWebhookResult, WorkflowFailed>;
@@ -2041,6 +2044,11 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
         ) {
           return yield* locked(
             Effect.gen(function* () {
+              if (
+                starter?.requestTurnId !== undefined &&
+                runs.runsInRequest(starter.agentId, starter.requestTurnId) >= MAX_RUNS_IN_REQUEST
+              )
+                return yield* refuse("refused", REQUEST_RUN_LIMIT_TEXT);
               const detail = yield* attempt(() => detailOf(input.workflowId));
               const from = input.fromNodeId ? detail.graph.nodes.find((node) => node.id === input.fromNodeId) : null;
               if (from === undefined) return yield* refuse("missing", sourceText("error.workflow.nodeMissing"));
@@ -3122,6 +3130,7 @@ class Workflows extends Context.Service<Workflows, WorkflowsShape>()("openbot/ba
           restoreVersion,
           versionGraph,
           startRun,
+          runStarter: (runId) => runs.starterOf(runId),
           agentRunWorks,
           startScheduled,
           receiveWebhook,

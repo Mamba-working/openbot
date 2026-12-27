@@ -221,6 +221,7 @@ import type { StoredStateFailure } from "../stored-state-effects";
 import { type VaultItems, vaultClosedText } from "../vault-items";
 import type { WorkflowMemberAccess } from "../workflows/workflow-access";
 import { WORKFLOW_ANSWER_TOOL } from "../workflows/workflow-answers";
+import { requestTurnOf } from "../workflows/workflow-run-starter";
 import {
   handleWorkflowAnswerTool,
   handleWorkflowTool,
@@ -3897,10 +3898,14 @@ export class OpenBotToolRouter {
       return answered;
     }
 
-    if (
-      WORKFLOW_CHANGE_TOOL_NAMES.has(params.tool) &&
-      !this.#requestedInPersonChat(senderAgentId, params.turnId, executionThreadId)
-    )
+    const workflowRequest = WORKFLOW_CHANGE_TOOL_NAMES.has(params.tool)
+      ? this.#workflowRequest(senderAgentId, params.turnId, executionThreadId)
+      : null;
+    if (workflowRequest === "stopped")
+      return openBotToolFailure(
+        "The user stopped this work, so this turn cannot change, delete or run a workflow. Do not retry in this turn: ask the user to send a new message when they want to continue.",
+      );
+    if (WORKFLOW_CHANGE_TOOL_NAMES.has(params.tool) && !workflowRequest)
       return openBotToolFailure(
         "Only a person's message, in your OpenBot chat or a thread they opened, can change, delete or run a workflow. This turn did not start with one, and an answer to ask_user or ask_ui does not change that. Do not retry in this turn: ask the user to send the request there as a new message.",
       );
@@ -3937,6 +3942,7 @@ export class OpenBotToolRouter {
           taskId: this.#tasks.taskForThread(executionThreadId),
           turnId: params.turnId,
           requesterIds: this.#memberRequesters(senderAgentId, params.turnId),
+          ...workflowRequest,
         },
       );
       if (workflowResult) return workflowResult;
@@ -5058,6 +5064,24 @@ export class OpenBotToolRouter {
       deliveries.every(({ delivery }) => delivery.sender.kind === "user") &&
       this.#isPersonChat(agentId, threadId)
     );
+  }
+
+  #workflowRequest(agentId: string, turnId: string, threadId: string): { requestTurnId?: string } | "stopped" | null {
+    if (!this.#isPersonChat(agentId, threadId)) return null;
+    const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+    const reports = deliveries.flatMap(({ workflowRunReport }) => (workflowRunReport ? [workflowRunReport] : []));
+    const messages = deliveries.filter(({ delivery }) => delivery.sender.kind === "user");
+    if (messages.length + reports.length < deliveries.length) return null;
+    if (messages.length > 0) return {};
+    const starters = reports.flatMap(({ runId }) => this.#workflowTools?.().runStarter(runId) ?? []);
+    const [starter] = starters;
+    if (!starter || starters.length < reports.length) return null;
+    if (
+      reports.some(({ status }) => status === "stopped") ||
+      starters.some((started) => this.#mailbox.turnWasInterrupted(agentId, started.turnId))
+    )
+      return "stopped";
+    return { requestTurnId: requestTurnOf(starter) };
   }
 
   #studioWorkForPerson(agentId: string, turnId: string, threadId: string): boolean {

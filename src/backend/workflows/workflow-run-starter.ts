@@ -5,8 +5,12 @@ const WorkflowRunStarter = Schema.Struct({
   taskId: Schema.NullOr(Schema.NonEmptyString),
   turnId: Schema.NonEmptyString,
   requesterIds: Schema.Array(Schema.NonEmptyString),
+  requestTurnId: Schema.optionalKey(Schema.NonEmptyString),
 });
 export type WorkflowRunStarter = typeof WorkflowRunStarter.Type;
+
+export const MAX_RUNS_IN_REQUEST = 10;
+export const requestTurnOf = (starter: WorkflowRunStarter) => starter.requestTurnId ?? starter.turnId;
 
 export const AGENT_RUN_KEY_PREFIX = "agent:";
 const decodeAgentRunKey = Schema.decodeUnknownOption(
