@@ -43,7 +43,7 @@ import { runCauseEffect } from "../src/backend/effect-boundary";
 import type { ProactivityActivity } from "../src/backend/follow-ups/activity";
 import type { CalendarCheck } from "../src/backend/follow-ups/calendar";
 import { DAY, FollowUpChangeError, HOUR, iso, MINUTE } from "../src/backend/follow-ups/policy";
-import type { ReviewInput, ReviewResult } from "../src/backend/follow-ups/review";
+import { prompt, type ReviewInput, type ReviewResult } from "../src/backend/follow-ups/review";
 import { FollowUps } from "../src/backend/follow-ups/service";
 import {
   followUpMemberActive,
@@ -3760,6 +3760,125 @@ try {
     pass("A server with no account reviews only messages from its members. A signed-out desktop keeps its own reviews");
   } finally {
     accountlessDb.close();
+  }
+  const answersDb = new OpenBotDatabase(mkdtempSync(join(home, "answers-")));
+  try {
+    await runCauseEffect(answersDb.initialize());
+    answersDb.replaceAgents("roster", agents, "agents.created");
+    now = Date.parse("2026-03-02T08:00:00.000Z");
+    const answers = open(answersDb);
+    const say = (id: string, text: string, overrides: Partial<ConversationMessage> = {}, sender = owner) => {
+      now += 1000;
+      const message = saveUserMessage(answersDb, id, text, "ada", sender, overrides);
+      answers.completed("ada", [message]);
+    };
+    const reply = (id: string, text: string, overrides: Partial<ConversationMessage> = {}) =>
+      say(id, text, {
+        author: "assistant",
+        source: undefined,
+        senderMember: undefined,
+        itemType: "agentMessage",
+        ...overrides,
+      });
+    const proposal = "The invoices have no tax line. I propose three fixes.";
+    const accepted = "Yes, let's do these three fixes. I'll check tonight.";
+    say("form", "The signup form has the wrong spacing.");
+    reply("proposal", `${proposal} ${secret}`);
+    reply("step", "I will read the invoice again.", { itemType: "commentary" });
+    reply("note", "The routine ran.", { author: "system", source: "system", itemType: "routine-run-event:succeeded" });
+    reply("video", "", { itemType: "video_generation" });
+    reply("file", "", { itemType: "agent_attachment" });
+    say("accepted", accepted);
+    say("second", "I will also call the printer.");
+    reply("long", `Start ${"filler ".repeat(200)}${secret} end`, { itemType: "final_answer" });
+    say("after-long", "I will read that report tonight.");
+    reply("failed", "The report is ready.", { status: "failed" });
+    say("after-failed", "I will order new cards.");
+    reply("newest", "The travel plan is ready.");
+    say("old-reply", "I will do that on Monday.", { replyToMessageId: "proposal" });
+    say("new-reply", "I will book it on Monday.", { replyToMessageId: "old-reply" });
+    reply("for-casey", "The contract is ready.", { itemType: undefined });
+    say("sam", "I will sign the lease.", {}, other);
+    say("casey", "I will sign the contract.");
+    say("menu", "I will print the menu.", { turnId: "menu-turn" });
+    const queuedAt = iso(now + 500);
+    reply("menu-ready", "The menu needs new prices.", { turnId: "menu-turn" });
+    say("queued", "I will do the other thing tonight.", { turnId: "queued-turn", createdAt: queuedAt });
+    reply("before-report", "The menu needs new prices.");
+    reply("report", "The backup is done.", { itemType: "routine_reported_answer" });
+    say("after-report", "I will do that on Sunday.");
+    reply("before-card", "The garden needs water.");
+    reply("card", "Which day?", { itemType: "question_prompt" });
+    say("after-card", "I will do that on Tuesday.");
+    reply("before-agent", "The shelf needs paint.");
+    reply("agent", "The lamp is ready.", { source: "agent", itemType: undefined });
+    say("after-agent", "I will do that on Thursday.");
+    reply("before-call", "The door needs oil.");
+    reply("call", "Call ended", { author: "system", source: "system", itemType: "call-status" });
+    say("after-call", "I will do that on Friday.");
+    reply("before-reset", "The poster needs a new logo.");
+    reply("reset", "", { author: "system", source: "system", itemType: "context-reset" });
+    say("after-reset", "I will do that tomorrow.");
+    reviewResult = (input) => ({
+      items: input.sources.flatMap(({ signal, agentMessage }, source): ReviewResult["items"] => {
+        const item = { source, reason: "Agreed", draft: null, due: null, dateQuote: null, replaces: null } as const;
+        if (signal.messageId !== "accepted") return [];
+        return [
+          { ...item, topic: "goal", title: "Agent text alone", evidence: agentMessage ?? "" },
+          { ...item, topic: "commitment", title: "Check the three invoice fixes", evidence: accepted },
+        ];
+      }),
+      resolved: [],
+    });
+    const before = requests.length;
+    for (let round = 0; round < 3; round++) {
+      now += HOUR;
+      await runCauseEffect(answers.processDue(new Date(now), () => true));
+    }
+    reviewResult = () => undefined;
+    const reviews = requests.slice(before);
+    const answered = new Map(
+      reviews.flatMap(({ sources }) => sources.map((source) => [source.signal.messageId, source.agentMessage])),
+    );
+    assert.equal(answered.get("form"), undefined);
+    assert.equal(answered.get("accepted"), `${proposal} [redacted]`);
+    assert.equal(answered.get("second"), undefined);
+    const long = answered.get("after-long") ?? "";
+    assert.ok(long.startsWith("Start filler") && long.endsWith("[redacted] end") && long.length <= 500);
+    for (const id of [
+      "after-failed",
+      "old-reply",
+      "new-reply",
+      "sam",
+      "casey",
+      "after-report",
+      "after-card",
+      "after-agent",
+      "after-call",
+      "after-reset",
+    ]) {
+      assert.ok(answered.has(id), id);
+      assert.equal(answered.get(id), id === "sam" ? "The contract is ready." : undefined, id);
+    }
+    const continued = new Map(
+      reviews.flatMap(({ sources }) => sources.map((source) => [source.signal.messageId, source.continues])),
+    );
+    assert.equal(answered.get("queued"), undefined);
+    assert.equal(continued.get("queued"), "menu");
+    assert.equal(continued.get("second"), "accepted");
+    for (const id of ["accepted", "after-failed", "old-reply", "casey", "after-card", "after-reset"])
+      assert.equal(continued.get(id), undefined, id);
+    const bodies = reviews.map((review) => prompt(review, redact)).join("\n");
+    assert.ok(bodies.includes(JSON.stringify(`${proposal} [redacted]`)));
+    assert.ok(!bodies.includes(secret));
+    assert.deepEqual(
+      answers.list(owner).items.map(({ title, messageId }) => [title, messageId]),
+      [["Check the three invoice fixes", "accepted"]],
+    );
+    assert.deepEqual(failures, []);
+    pass("A review gets the redacted agent message that the user answers and makes no item from it alone");
+  } finally {
+    answersDb.close();
   }
   writeFileSync(
     join(output, "report.json"),

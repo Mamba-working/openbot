@@ -51,7 +51,7 @@ import { createOpenBotLogger, redactText } from "@openbot/logging";
 import { type CauseCode, classifyFailure, isCauseCode, isForbiddenReply } from "@openbot/telemetry";
 import { classifyUserError, USER_ERROR_MESSAGE_LIMIT, userErrorMessage } from "@openbot/user-errors";
 import { Cause, Deferred, Effect, Exit, Option, Result, Schedule, Schema, Scope } from "effect";
-import type { AgentClient, AgentProvider } from "../agent-client";
+import type { AgentClient, AgentProvider, UnfinishedBackgroundWork } from "../agent-client";
 import type { AgentStore } from "../agent-store";
 import type { BrowserOperationError } from "../browser-effects";
 import type { BrowserDynamicToolHooks } from "../browser-tool-actions";
@@ -987,6 +987,7 @@ export class TurnLifecycle {
   readonly #openBotStops = new Map<string, OpenBotStop>();
   readonly #silentRetries = new Map<string, "stopping" | "queued">();
   readonly #stopNotes = new Map<string, StopNote & { agentId: string; media?: { turnId: string; text: string } }>();
+  readonly #movedWorkNotes = new Map<string, StopNote & { agentId: string }>();
   readonly stoppedPrograms = new StoppedPrograms();
   readonly #quietRepeats = new Set<string>();
   readonly #reportedFailures = new Map<string, string>();
@@ -1133,7 +1134,8 @@ export class TurnLifecycle {
     for (const [childId, owner] of this.#codexOwners) if (owner.agentId === agentId) this.#codexOwners.delete(childId);
     for (const [childId, parent] of this.#codexChildUsage)
       if (parent.agentId === agentId) this.#codexChildUsage.delete(childId);
-    for (const [threadId, stop] of this.#stopNotes) if (stop.agentId === agentId) this.#stopNotes.delete(threadId);
+    for (const notes of [this.#stopNotes, this.#movedWorkNotes])
+      for (const [threadId, stop] of notes) if (stop.agentId === agentId) notes.delete(threadId);
     this.stoppedPrograms.forget(agentId);
     for (const [deliveryId, stop] of this.#stoppedTaskDeliveries)
       if (stop.agentId === agentId) this.#stoppedTaskDeliveries.delete(deliveryId);
@@ -1259,7 +1261,17 @@ export class TurnLifecycle {
   }
 
   stopNote(threadId: string): StopNote | undefined {
-    return this.#stopNotes.get(threadId);
+    return this.#stopNotes.get(threadId) ?? this.#movedWorkNotes.get(this.#movedWorkThread(threadId) ?? "");
+  }
+
+  forgetMovedWork(threadId: string): void {
+    this.#movedWorkNotes.delete(threadId);
+  }
+
+  #movedWorkThread(threadId: string): string | null {
+    const agentId = this.#conversation.agentForThread(threadId);
+    if (!agentId || this.#conversation.isRoutineSession(threadId)) return null;
+    return this.#conversation.publicThreadId(agentId, threadId);
   }
 
   runsAgainAfterEmptyAnswer(deliveryId: string): boolean {
@@ -1267,7 +1279,10 @@ export class TurnLifecycle {
   }
 
   clearStopNote(threadId: string, sent: StopNote | undefined): void {
-    if (sent !== undefined && this.#stopNotes.get(threadId) === sent) this.#stopNotes.delete(threadId);
+    if (sent === undefined) return;
+    if (this.#stopNotes.get(threadId) === sent) this.#stopNotes.delete(threadId);
+    const movedFrom = this.#movedWorkThread(threadId);
+    if (movedFrom && this.#movedWorkNotes.get(movedFrom) === sent) this.#movedWorkNotes.delete(movedFrom);
   }
 
   #keepStopNote(agentId: string, threadId: string, turnId: string, status: string): TurnEndReason | null {
@@ -1598,6 +1613,7 @@ export class TurnLifecycle {
     this.#openBotStops.clear();
     this.#silentRetries.clear();
     this.#stopNotes.clear();
+    this.#movedWorkNotes.clear();
     this.stoppedPrograms.clear();
     this.#quietRepeats.clear();
     this.#reportedFailures.clear();
@@ -3278,6 +3294,14 @@ export class TurnLifecycle {
       const lines = (running.taskReports.get(origin) ?? []).map((line) => this.#hooks.redactMcp(line));
       reports.set(origin, [...(reports.get(origin) ?? []), ...lines]);
     }
+    return this.#continuationsOf(agentId, reports, turnId);
+  }
+
+  #continuationsOf(
+    agentId: string,
+    reports: ReadonlyMap<string, readonly string[]>,
+    endedTurnId: string | null,
+  ): { deliveries: DeliveryContext[]; continuations: Map<string, UsageLimitContinuation> } | null {
     const deliveries: DeliveryContext[] = [];
     const continuations = new Map<string, UsageLimitContinuation>();
     for (const [earlier, lines] of reports) {
@@ -3289,7 +3313,11 @@ export class TurnLifecycle {
         continuations.set(context.delivery.id, {
           turnId: known?.turnId ?? earlier,
           previousTurnIds: [
-            ...new Set([...(known?.previousTurnIds ?? [context.delivery.turnId ?? earlier]), ...turns, turnId]),
+            ...new Set([
+              ...(known?.previousTurnIds ?? [context.delivery.turnId ?? earlier]),
+              ...turns,
+              ...(endedTurnId === null ? [] : [endedTurnId]),
+            ]),
           ],
           workSteps: [known?.workSteps, ...lines].filter(Boolean).join("\n\n").slice(-6000),
         });
@@ -3297,6 +3325,39 @@ export class TurnLifecycle {
     }
     return deliveries.length > 0 ? { deliveries, continuations } : null;
   }
+
+  readonly moveBackgroundWork = Effect.fn("TurnLifecycle.moveBackgroundWork")(function* (
+    this: TurnLifecycle,
+    agentId: string,
+    threadId: string,
+    work: readonly UnfinishedBackgroundWork[],
+  ) {
+    const snapshot = this.#conversation.ensureSnapshot(agentId, threadId);
+    for (const { origin, note } of work) {
+      const text = this.#hooks.redactMcp(note);
+      const found = origin === null ? null : this.#continuationsOf(agentId, new Map([[origin, [text]]]), null);
+      if (!found) {
+        const earlier = this.#movedWorkNotes.get(snapshot.threadId ?? threadId)?.text;
+        keepBounded(this.#movedWorkNotes, snapshot.threadId ?? threadId, {
+          agentId,
+          text: earlier ? `${earlier}\n${text}` : text,
+        });
+        continue;
+      }
+      for (const { delivery, resumeAfterUsageLimit: earlier } of found.deliveries) {
+        const continuation = found.continuations.get(delivery.id);
+        if (!continuation) continue;
+        const previousTurnIds = [...new Set([...(earlier?.previousTurnIds ?? []), ...continuation.previousTurnIds])];
+        const outcome = earlier?.outcome ? { outcome: earlier.outcome } : {};
+        yield* this.#mailbox
+          .requeueRefused(delivery.id, { ...continuation, previousTurnIds, ...outcome }, true)
+          .pipe(toTurnOperationFailed);
+        this.#mailboxSync.syncDeliveryMessage(snapshot, delivery.id);
+      }
+    }
+    this.#conversation.emitConversation(snapshot);
+    this.#emitQueueOrRetry(agentId);
+  }, Effect.uninterruptible).bind(this);
 
   requestsBehindSelfStartedTurn(agentId: string, turnId: string): DeliveryContext[] {
     const running = this.#runningTurns.get(turnId);

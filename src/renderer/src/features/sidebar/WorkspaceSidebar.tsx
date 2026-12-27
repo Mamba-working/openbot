@@ -41,13 +41,16 @@ import {
   createNewestThreadLoading,
   createSideThreadWaitLoading,
   sideThreadToOpen,
+  threadIdsOnScreen,
   threadWaitsOf,
+  waitingThreadOffScreen,
 } from "../agents/agent-thread-attention";
 import { useAgents } from "../agents/agents-context";
 import { sidebarChannelThreads, waitingChannelThread, withThreadActivity } from "../channels/channel-threads";
 import { useChannels, useChannelThreadTabs } from "../channels/channels-context";
 import { useDesktopChatLinks } from "../chat-links/desktop-chat-links";
 import { useConversation } from "../conversation/conversation-context";
+import { useConversationController } from "../conversation/conversation-controller-context";
 import { useDesktopMediaApproval } from "../conversation/desktop-media-approval";
 import { useDirectMessages } from "../conversation/direct-messages-context";
 import { useSetup } from "../onboarding/onboarding-context";
@@ -140,6 +143,7 @@ export function WorkspaceSidebar(props: {
   const { selectAgent, selectDirectMember, openSearchFromSidebar, chatHistory } = useNavigation();
   const agentTasks = useAgentTasks();
   const agentThreads = useAgentThreads();
+  const conversationController = useConversationController();
   const unreadAgentIds = createMemo(
     () => new Set(agentList().flatMap((agent) => ((agentUnreadReplies()[agent.id] ?? 0) > 0 ? [agent.id] : []))),
   );
@@ -315,6 +319,18 @@ export function WorkspaceSidebar(props: {
             sidebarAgentStates()[agentId],
           )?.id,
     );
+  const openAgentFromRow = (agentId: string) => {
+    const waitingThreadId = agentChatShown(agentId)
+      ? waitingThreadOffScreen(
+          agentTasks,
+          activeAgent(),
+          waits(),
+          threadIdsOnScreen(agentId, agentThreads, conversationController),
+        )
+      : undefined;
+    if (waitingThreadId) selectAgent(agentId, waitingThreadId);
+    else openAgent(agentId);
+  };
   const channelThreadsInput = { channels, tabs: channelThreadTabs, waits };
   const channelThreads = createMemo(() =>
     platform.secondaryWindow
@@ -475,7 +491,7 @@ export function WorkspaceSidebar(props: {
         onFolderUnpin={folderPinsSupported() ? unpinSidebarItemFromFolder : undefined}
         onReorderPinned={reorderPinnedSidebarItems}
         onReorderPeople={reorderSidebarPeople}
-        onSelectAgent={openAgent}
+        onSelectAgent={openAgentFromRow}
         onSelectPerson={(memberId) => void selectDirectMember(memberId)}
         onPreloadDirectConversation={props.peopleEnabled ? () => void DirectConversation.preload() : undefined}
         onCreateAgent={() => {

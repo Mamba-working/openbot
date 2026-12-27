@@ -137,7 +137,7 @@ interface ConversationResources {
 const TYPED_PROMPT_ANSWERS_LIMIT = 50;
 const LEFT_RECORDING_TOAST_ID = "dictation-left-chat";
 
-function hasDraftContent(draft: ComposerDraft): boolean {
+function hasDraftContent(draft: Pick<ComposerDraft, "text" | "attachments">): boolean {
   return draft.text.trim() !== "" || draft.attachments.length > 0;
 }
 
@@ -651,7 +651,7 @@ export function createServerConversationState(keepSidePanelFiles = false, deskto
   reportUnsavedWork("tasks-page", () =>
     Object.values(tasksPageDrafts)
       .flatMap((drafts) => Object.values(drafts))
-      .some((draft) => draft.text.trim() !== "" || draft.attachments.length > 0)
+      .some(hasDraftContent)
       ? ["draft"]
       : [],
   );

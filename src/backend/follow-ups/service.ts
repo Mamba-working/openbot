@@ -100,6 +100,7 @@ import {
   applyPull,
   awaitsRetry,
   canReviewText,
+  chatContext,
   chatSignal,
   deferMailCheck,
   deferSignals,
@@ -138,7 +139,11 @@ import {
 export interface FollowUpsOptions {
   database: Pick<
     OpenBotDatabase,
-    "connection" | "readLatestConversation" | "readConversationMessages" | "readConversationPage"
+    | "connection"
+    | "conversationCursorAt"
+    | "readLatestConversation"
+    | "readConversationMessages"
+    | "readConversationPage"
   >;
   agent(id: string): AgentSummary | undefined;
   agents(): readonly AgentSummary[];
@@ -191,6 +196,10 @@ const AUTOMATIC_ZONE_HOLD = 12 * HOUR;
 const LATER_PAGES = 10;
 const LATER_MESSAGES = 40;
 const REVIEW_BYTES = 14000;
+const CONTEXT_MESSAGES = 10;
+type RetriedSources = Record<"sources" | "later", ReviewInput["sources"]>;
+const byteLength = (texts: readonly string[]) => texts.reduce((total, text) => total + Buffer.byteLength(text), 0);
+const withoutAgentMessage = ({ agentMessage: _, ...source }: ReviewInput["sources"][number]) => source;
 const revision = () => randomInt(1, 2 ** 47);
 const decodeMailReview = Schema.decodeUnknownOption(Schema.fromJsonString(Review));
 
@@ -444,7 +453,7 @@ export class FollowUps implements RoutineDueSource {
       .filter((message) => senders.includes(messageOwner(message) ?? ""));
   }
 
-  #laterMessages(memberId: string, input: ReviewInput, keys: ReadonlySet<string>): ReviewInput["sources"] | null {
+  #laterMessages(memberId: string, input: ReviewInput, keys: ReadonlySet<string>): RetriedSources | null {
     const { agent, sources } = input;
     const since = sources[0]?.signal.at;
     if (!agent.threadId || !since) return null;
@@ -457,20 +466,37 @@ export class FollowUps implements RoutineDueSource {
         agent.threadId,
         anchor,
       );
-      for (const message of messages) {
+      for (const [index, message] of messages.entries()) {
         const signal = chatSignal(agent, message);
         if (message.createdAt < since || keys.has(signalKey(signal)) || !senders.includes(messageOwner(message) ?? ""))
           continue;
         const text = this.options.redact(message.text);
-        later.push({ signal, text: text.slice(0, 1800), truncated: text.length > 1800 });
+        later.push({
+          signal,
+          text: text.slice(0, 1800),
+          truncated: text.length > 1800,
+          ...chatContext(message, messages.slice(0, index), this.options.redact),
+        });
       }
       if (!pageInfo.olderCursor || messages.some((message) => message.createdAt < since)) {
-        const bytes = [...sources, ...later].reduce((total, { text }) => total + Buffer.byteLength(text), 0);
-        return later.length <= LATER_MESSAGES && bytes <= REVIEW_BYTES ? later : null;
+        const all = [...sources, ...later];
+        if (later.length > LATER_MESSAGES || byteLength(all.map(({ text }) => text)) > REVIEW_BYTES) return null;
+        const context = all.map(({ text, agentMessage = "" }) => text + agentMessage);
+        if (byteLength(context) <= REVIEW_BYTES) return { sources, later };
+        return { sources: sources.map(withoutAgentMessage), later: later.map(withoutAgentMessage) };
       }
       anchor = { type: "before", cursor: pageInfo.olderCursor };
     }
     return null;
+  }
+
+  #chatContext({ id, threadId }: AgentSummary, message: ConversationMessage) {
+    const { database, redact } = this.options;
+    const cursor = threadId && database.conversationCursorAt(threadId, message.id);
+    if (!cursor) return {};
+    const anchor: ConversationPageAnchor = { type: "before", cursor };
+    const page = database.readConversationPage(id, threadId, anchor, CONTEXT_MESSAGES, { history: "cursor" });
+    return chatContext(message, page.messages, redact);
   }
 
   #results(agentId: string, ids: readonly string[]) {
@@ -2095,7 +2121,12 @@ export class FollowUps implements RoutineDueSource {
         if (!message) continue;
         const text = this.options.redact(message.text);
         if (!first.result) state = watchLinks(state, signal, text, now, this.options.redact);
-        inputs.push({ signal, text: text.slice(0, 1800), truncated: text.length > 1800 });
+        inputs.push({
+          signal,
+          text: text.slice(0, 1800),
+          truncated: text.length > 1800,
+          ...(first.result ? {} : this.#chatContext(agent, message)),
+        });
       }
     }
     const { sources: selected, deferred } = first.mail ? { sources: inputs, deferred: [] } : reviewBatch(inputs);
@@ -2188,14 +2219,17 @@ export class FollowUps implements RoutineDueSource {
       }
     }
     if (primary) {
-      const later = !first.mail && awaitsRetry(first) ? this.#laterMessages(memberId, input, keys) : [];
-      if (!later) return this.#save(memberId, consume(state, null), false);
+      const retried =
+        !first.mail && awaitsRetry(first)
+          ? this.#laterMessages(memberId, input, keys)
+          : { sources: input.sources, later: [] };
+      if (!retried) return this.#save(memberId, consume(state, null), false);
       if (!first.mail) this.#save(memberId, state, false);
       return yield* discoverAssistance(this.#assistance, {
         memberId,
         initial: state,
-        input,
-        later,
+        input: { ...input, sources: retried.sources },
+        later: retried.later,
         keys,
         mail: incoming,
         current: permitted,

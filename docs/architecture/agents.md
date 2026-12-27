@@ -461,8 +461,10 @@ time and the reason: `done` or `cutoff`.
   the message cannot be added, the routine ends with no message, so the scheduler does not try again.
 - When a routine ends, its runs that wait in the queue are cancelled, so no model turn starts after
   the end. A run that has started can finish.
-- A `once` routine has no end time: a save with a `once` schedule removes it. A copy of a routine keeps
-  the end time only while it is in the future, and a copy of an ended routine is paused.
+- A `once` routine has no end time: a save with a `once` schedule removes it. When an agent
+  gives one to `create_routine` or `update_routine`, the result has `endsAtNote`, so the agent can tell
+  the user. A copy of a routine keeps the end time only while it is in the future, and a copy of an
+  ended routine is paused.
 - Only the local routine IPC accepts `endsAt` in a create or an update. The released Team API routine
   routes and the automation server ignore it; joined servers use `/v1/routine-end-times`.
 - Only a person can move the end time later, remove it, or resume an ended routine: the routine tools
@@ -545,6 +547,15 @@ A welcome message, a routine, a channel message and an agent reply do not start 
 One exception: when a delivery from another agent starts a main chat turn, the host reviews the
 delivered result and the answer. This review can only close an open item as done, with an exact
 quote as evidence. It cannot add, change or dismiss an item.
+With each chat message, the review gets the agent message directly before it, redacted and then cut to
+500 characters (`chatContext` in `src/backend/follow-ups/sources.ts`). So "Yes, do these fixes" gets
+the correct task. It passes over the agent's work rows and system notes. The host sends none when a different
+message comes first, such as a user message, a routine report, a question card, a failed reply or a call, after
+a cleared context, or when the user replies to a different message. It also ignores a reply that is newer than
+a queued message. When the user wrote two messages in a row, `continuesSource` names the first one, if it is in
+the same review. The review uses this text only to understand the source. An evidence quote must still come
+from the user's message. When no text names the task of a new item, the prompt tells the model to skip the item.
+When a retried review of the primary agent has too much text, it goes on without the agent messages.
 The host skips short acknowledgements and empty sources. With no custom priorities, it can
 skip an unrelated question before a standard review. Different project references keep
 unrelated plans out of the review. If a chat review fails, later messages in the same
@@ -2234,6 +2245,13 @@ a saved step of an earlier turn keeps no result of a command that succeeded. Wit
 agents then went around the limits of the user (#40900). The rule is a separate line, not a part of the "done"
 verdict: there, it made the check wait for the user after an offer to do the requested work. A second line below the
 notes of the earlier checks says that a note to try such an item again is wrong.
+When the browser refused the certificate of a page and no page opened after that (`certificateRefusedLastPage`), the
+check gets a rule that this page has no sign-in field. Without it, the rule about saved logins sent the agent back
+to `submit_secret` again and again (#42377). The rule names other open work too, because without that part the check
+dropped it. It also says that the plan of the agent is a record: when the user asked to keep a plan updated, the check
+counted that as open work and continued the plan. A later load that fails for another reason keeps the rule. A later
+page that opens removes it, so a skipped saved login on that page still counts. A certificate for another address
+(`ERR_CERT_COMMON_NAME_INVALID`) does not add the rule: the agent can still try the correct address.
 The check reads tool results as text, so it cannot see a picture that a tool returned, such as a screenshot. A step
 that returned one (`toolReturnedPicture`) says so in the check text, and a rule says that values which the answer gives
 from such a picture are read. Without them, the check told an agent to read a live window again after a correct answer
@@ -2356,13 +2374,17 @@ An agent that delegates work can follow and stop it. `openbot.list_agents` repor
 description to 300 characters (`read_agent` returns all of it), its
 `status` (a starting delivery and a context compaction count as `working`; `deleting` while
 `AgentRemoval` deletes the agent, and `read_agent` shows it too), `queuedMessages`
-(channel work excluded), `queuedThreadMessages` (messages that wait in its threads, so a workflow step
-that waits in a thread makes the agent `queued` and not `ready`), `queuedBecause`, `turnStartedAt`,
+(its main chat only), `queuedThreadMessages` (messages that wait in its threads, so a workflow step
+that waits in a thread makes the agent `queued` and not `ready`), `queuedChannelMessages` (channel tasks
+of the agent that wait to start, from `ChannelService.queuedTaskCounts`: a task that waits for another
+part, a stopped request and an archived channel do not count), `queuedBecause`, `turnStartedAt`,
 `waitingFor`, and `lastActivityAt`. When no message of the main chat gives a reason, `queuedBecause` is the
 hold of a thread message, such as `task-limit`. `AgentService.queuedWait` gives that reason, and `read_workflow_runs`
 uses it for a queued step (`queuedBecause`, `limitResetsAt` and a `note` that the agent must not run the step again).
 `queuedBecause` is `sign-in`, `provider-restart` or `usage-limit` when a queued message waits for the agent's provider,
-and `server-busy` when it waits for a free turn slot or for memory.
+and `server-busy` when it waits for a free turn slot or for memory. It is `model-change` when a queued change of the
+agent's model, provider or account holds the message (the `pending-runtime` drain hold), usually until a side thread
+ends (#42196). A `working` agent shows only this reason: its other queued messages wait for the running turn.
 With `usage-limit`, `limitResetsAt` gives the reset time of the current account when OpenBot knows it. A turn that waits for
 a person's approval, answer or browser takeover stays open, so its agent stays `working`;
 `waitingFor` names what a turn of the agent waits for, from `AttentionRegistry.waitsFor`. Another
@@ -2530,7 +2552,11 @@ a channel: a provider that does not answer a session or model setting (`TimeoutE
 that writes nothing while a session opens, also for `session/load` or `session/resume`, ends with a
 `TimeoutError` (`error.provider.acpUnresponsive`) and moves too. An ACP `session/load` or
 `session/resume` that is slow while the agent still writes, a Pi or Claude `RequestTimeoutError`,
-and an external chat message still fail as before. A channel task keeps its assignment
+and an external chat message still fail as before. That slow open of a saved session
+(`ProviderSavedSessionOpenTimedOutError`) only gives a routine run the start retry of 5, 15 and 30
+minutes, as `session/new` does, because the run did not send its prompt. The run keeps its session, and
+the last failure shows the same error (#42292). An agent that just moved back up from its backup model
+does not wait: it goes back to the backup at once. A channel task keeps its assignment
 (`requeueForLimit` with `backupWait`), and a model that the provider refuses at the start (at a limit,
 or not offered) moves it the same way. When each other backup is held, the stopped task says that no
 backup model can take over (#28455). `DrainScheduler` holds the model that did not answer
@@ -3108,7 +3134,8 @@ message is saved and starts by itself, and names the approval, answer or browser
 When no turn runs and the message waits for the recipient's provider, `queuedBecause` is `sign-in`,
 `provider-restart` (#37945) or `usage-limit` (#40740) (`ProviderWait`), with a `note`. There is no reason when a
 backup model takes the message at once. When all turn slots are in use or memory is low, `queuedBecause` is
-`server-busy`, and the `note` says which of the two holds the message (#41026).
+`server-busy`, and the `note` says which of the two holds the message (#41026). When a queued model, provider or
+account change holds the message, `queuedBecause` is `model-change`, with a `note` (#42196).
 The person can steer any queued answer into the running turn from the waiting block on desktop, the
 web and mobile; it has no other queue action. That is the person's choice, so it can take one answer
 of a group before the others.

@@ -16,7 +16,13 @@ Claude: as a deferred tool, agents started long work without it (#37741). Every 
 description says to call it only when the instructions say that the setting is on.
 `list_media_models` stays behind `tool_call`. The guidance tells an agent with its own image or video tool,
 such as Codex `image_gen`, to use that tool. It uses the credits tools only when the user asks for
-OpenBot credits, or names a model that its own tool cannot make. External plugin registration stays with each provider adapter.
+OpenBot credits, or names a model that its own tool cannot make. When its own tool fails because of its
+balance, sign-in or usage limit, the agent gives the reason and asks one time whether to use OpenBot
+credits. It calls the credits tool only when the user agrees (#42335). The tool descriptions have this
+rule in a short form. The instructions of OpenCode agents have it in full (`OWN_MEDIA_TOOL_FAILED_RULE`):
+an OpenCode agent sees its own `generate_image` in its first request, but not `openbot.generate_image`,
+so its instructions also say to get the signature with `search` in `execute`. External plugin registration stays with each provider
+adapter.
 
 Codex agents also get `download_file` as a direct tool. The Sound plugin of OpenAI gives its WAV and its
 `.dat` continuation file as private, temporary links, and its instructions tell the agent to save them
@@ -720,6 +726,13 @@ OpenBot unloads a session that has no turn, keeps its identity, and resumes it a
   thread (#38304). A thread that is opened again runs as usual. An automatic archive does not stop background
   work. Only the Claude client has a stop for background work: with another provider the background
   work goes on, but a turn that starts by itself in the closed thread is interrupted. Codex keeps its background terminals, as above.
+- An automatic move in the account pool waits while the agent's Claude session runs background work
+  (`AgentService.#poolMoveWaits`, #12205). When the user leaves the agent's account out of the pool, the move does not
+  wait (#42179): after a running turn, OpenBot closes the sessions with background work and moves the agent. The
+  request behind that work goes back in the queue with a list of what stopped, so the agent continues on the new
+  account with no new message. In a channel and in a routine thread, the next turn gets the list
+  (`TurnLifecycle.moveBackgroundWork`). An agent that chose the account itself stays, and so does each agent while no
+  account of the pool is ready.
 - Codex keeps the commands of a turn after `turn/interrupt`. So the Stop of a chat turn (`AgentService.interrupt`:
   the Stop button, and a stop from a routine, channel or chat app) and "Stop all agents" also end the commands
   that the stopped turn started, and those of the subagent turns that this Stop interrupted
