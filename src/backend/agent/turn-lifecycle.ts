@@ -185,7 +185,6 @@ import { newestFiles, readFilePaths } from "./refused-files";
 import { type FinishedReply, ReplyMask } from "./reply-mask";
 import {
   answeredRequestId,
-  carriesMedia,
   dropNoUpdateAnswers,
   type FollowsUpOwnAnswer,
   isEmptyRunAnswer,
@@ -202,7 +201,7 @@ import {
   quietTeammateDelivery,
   quietTeammateTurnDelivery,
   type RoutineFailureReport,
-  saysNothingNew,
+  type RoutineFailureWithdrawal,
   settleQuietChannelTurn,
   settleQuietRoutineTurn,
   teammateRequest,
@@ -645,7 +644,7 @@ export interface TurnHooks {
   mayContinueOnBackup(agentId: string, turnId: string): boolean;
   channelResultPosted(deliveryId: string): boolean;
   channelAnswerMissing(deliveryId: string): boolean;
-  channelDeliveredOrWaits(deliveryId: string): boolean;
+  channelWaitsForMember(deliveryId: string): boolean;
   requeueChannelDelivery(deliveryId: string, continueWork?: boolean, backupWait?: boolean): Effect.Effect<boolean>;
   keepChannelDelivery(
     deliveryId: string,
@@ -3091,6 +3090,17 @@ export class TurnLifecycle {
     );
   }
 
+  #ownWorkWaits(agentId: string, threadId: string, turnId: string, deliveries: readonly DeliveryContext[]): boolean {
+    const taskId = this.#taskForThread(agentId, threadId);
+    const turnIds = turnIdsOfRequest(turnId, deliveries);
+    return (
+      this.#mailbox.awaitsTeammate(agentId, taskId, turnIds) ||
+      this.#mailbox.answerQueuedFor(agentId, turnIds) ||
+      this.#hooks.awaitsChannelResult(agentId, taskId, turnIds) ||
+      this.#hooks.briefedTaskWorks(agentId, taskId, turnIds)
+    );
+  }
+
   #requestWorkOpen(agentId: string, threadId: string): boolean {
     const taskId = this.#taskForThread(agentId, threadId);
     return (
@@ -5356,6 +5366,14 @@ export class TurnLifecycle {
     return "failed";
   }
 
+  withdrawRoutineFailure(agentId: string, turnId: string, channelRun: boolean): RoutineFailureWithdrawal | null {
+    const deliveries = this.#mailbox.findDeliveriesByTurn(agentId, turnId);
+    if (!channelRun && !deliveries.some(({ delivery }) => delivery.sender.kind === "routine")) return null;
+    if (this.#reportedFailures.has(turnId)) return "failed";
+    this.#questionedFailures.delete(turnId);
+    return "withdrawn";
+  }
+
   #reportsFailure(turnId: string): boolean {
     return this.#reportedFailures.has(turnId) || this.#questionedFailures.has(turnId);
   }
@@ -6150,20 +6168,12 @@ export class TurnLifecycle {
       const resultSent = (delivery: QueueDelivery) =>
         !this.#conversation.isExecutionThread(snapshot.threadId) &&
         this.#sendsResult(agentId, turnId, delivery, deliveries, answerText);
-      const withdrawsFailure =
-        (answerText !== undefined && !saysNothingNew(answerText)) ||
-        snapshot.messages.some(
-          (message) =>
-            message.turnId === turnId &&
-            message.author === "assistant" &&
-            message.status === "completed" &&
-            carriesMedia(message),
-        ) ||
-        (questionedFailure !== undefined &&
-          (deliveries.some(({ delivery }) => this.#hooks.channelDeliveredOrWaits(delivery.id)) ||
-            (running?.startedBackgroundWork === true && this.#waitingThreads.get(threadId)?.agentId === agentId) ||
-            this.#ownWorkDeliveredOrWaits(agentId, threadId, turnId, deliveries, snapshot.messages)));
-      const reportedFailure = confirmedFailure ?? (withdrawsFailure ? undefined : questionedFailure);
+      const runWaits =
+        questionedFailure !== undefined &&
+        (deliveries.some(({ delivery }) => this.#hooks.channelWaitsForMember(delivery.id)) ||
+          (running?.startedBackgroundWork === true && this.#waitingThreads.get(threadId)?.agentId === agentId) ||
+          this.#ownWorkWaits(agentId, threadId, turnId, deliveries));
+      const reportedFailure = confirmedFailure ?? (runWaits ? undefined : questionedFailure);
       if (outcome === "completed" && confirmedFailure === undefined && reportedFailure !== undefined)
         this.#hooks.routineRunFailed?.(turnId);
       const settles = outcome === "completed" && reportedFailure === undefined;
