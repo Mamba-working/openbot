@@ -221,6 +221,7 @@ class Host {
   online = false;
   loseNextReply = false;
   neverAnswers = false;
+  refuses = false;
   attempts = 0;
   readonly messages: string[] = [];
   readonly #known = new Map<string, string>();
@@ -230,6 +231,7 @@ class Host {
   async receive({ clientMessageId, text }: OutgoingSend): Promise<SendResult> {
     if (!this.online) return { error: "offline", notDelivered: true };
     this.attempts += 1;
+    if (this.refuses) return { error: "refused" };
     const known = this.dropsRepeats ? this.#known.get(clientMessageId) : undefined;
     const messageId = known ?? `message-${this.messages.length + 1}`;
     if (!known) {
@@ -244,6 +246,13 @@ class Host {
   }
 }
 
+const openClients = new Set<Client>();
+
+function closeClients(): void {
+  for (const client of openClients) client.store.connect(null);
+  openClients.clear();
+}
+
 class Client {
   #store = createPendingSendStore("restore");
 
@@ -251,6 +260,7 @@ class Client {
     readonly host: Host,
     readonly accountId = ACCOUNT_ID,
   ) {
+    openClients.add(this);
     this.connect();
   }
 
@@ -293,6 +303,11 @@ class Client {
     assert.ok(send, `${text} is not in the outbox`);
     return send.clientMessageId;
   }
+}
+
+function announceSaved(clientMessageId: string): void {
+  const key = `${SAVED_PREFIX}${clientMessageId}`;
+  window.dispatchEvent(Object.assign(new Event("storage"), { key, newValue: saved.get(key) ?? null }));
 }
 
 const savedCount = () => [...saved.keys()].filter((key) => key.startsWith(SAVED_PREFIX)).length;
@@ -499,6 +514,87 @@ const cases: { name: string; run: () => Promise<void> }[] = [
       client.setOnline(true);
       await waitFor("the other message arrives", () => client.states().includes("waiting:sent"));
       assert.deepEqual(client.host.messages, ["waiting"]);
+    },
+  },
+  {
+    name: "A refusal in one tab stops the message in the other tab until the user sends it again",
+    run: async () => {
+      for (const announced of [true, false]) {
+        saved.clear();
+        const first = new Client(new Host(true));
+        first.write("refused");
+        const second = new Client(new Host(true));
+        assert.deepEqual(second.states(), ["refused:held"]);
+        first.host.refuses = true;
+        first.setOnline(true);
+        await waitFor("the first tab shows the refusal", () => first.states()[0] === "refused:failed");
+        if (announced) {
+          announceSaved(second.id("refused"));
+          assert.deepEqual(second.states(), ["refused:failed"]);
+        }
+        second.setOnline(true);
+        assert.deepEqual(second.states(), ["refused:failed"]);
+        assert.equal(second.host.attempts, 0);
+        second.store.retry(TARGET, second.id("refused"));
+        await waitFor("the message arrives", () => second.states()[0] === "refused:sent");
+        assert.deepEqual(second.host.messages, ["refused"]);
+        announceSaved(first.id("refused"));
+        assert.deepEqual(first.states(), []);
+        assert.equal(first.host.attempts, 1);
+        closeClients();
+      }
+    },
+  },
+  {
+    name: "A retry in one tab makes the refused message wait again in the other tab",
+    run: async () => {
+      const first = new Client(new Host(true));
+      first.write("again");
+      const second = new Client(new Host(true));
+      first.host.refuses = true;
+      first.setOnline(true);
+      await waitFor("the first tab shows the refusal", () => first.states()[0] === "again:failed");
+      announceSaved(second.id("again"));
+      assert.deepEqual(second.states(), ["again:failed"]);
+      first.setOnline(false);
+      clockShiftMs = 1_000;
+      first.store.retry(TARGET, first.id("again"));
+      announceSaved(second.id("again"));
+      assert.deepEqual(second.states(), ["again:held"]);
+      second.setOnline(true);
+      await waitFor("the message arrives", () => second.states()[0] === "again:sent");
+      assert.deepEqual(second.host.messages, ["again"]);
+    },
+  },
+  {
+    name: "A lost connection in one tab does not replace the refusal that another tab saved",
+    run: async () => {
+      const first = new Client(new Host(true));
+      first.write("kept");
+      const second = new Client(new Host(true));
+      let loseConnection: (result: SendResult) => void = () => assert.fail("The second tab did not send.");
+      const connectSecond = (online: boolean) =>
+        second.store.connect({
+          accountId: ACCOUNT_ID,
+          server: () => ({ online, repeatSafe: online ? true : null }),
+          send: () =>
+            new Promise((answer) => {
+              loseConnection = answer;
+            }),
+        });
+      connectSecond(true);
+      assert.equal(second.store.list(TARGET)[0]?.state, "sending");
+      first.host.refuses = true;
+      first.setOnline(true);
+      await waitFor("the first tab shows the refusal", () => first.states()[0] === "kept:failed");
+      connectSecond(false);
+      loseConnection({ error: "connection lost", connectionDrop: true });
+      await waitFor("the second tab settles", () => second.store.list(TARGET)[0]?.state !== "sending");
+      assert.deepEqual(second.states(), ["kept:failed"]);
+      const restarted = new Client(new Host(true));
+      restarted.setOnline(true);
+      assert.deepEqual(restarted.states(), ["kept:failed"]);
+      assert.equal(restarted.host.attempts, 0);
     },
   },
   {
@@ -760,6 +856,7 @@ for (const { name, run } of cases) {
     results.push({ name, passed: false, error: String(error) });
     logger.error(`FAIL ${name}`, error instanceof Error ? { error: error.message } : undefined);
   }
+  closeClients();
 }
 await mkdir(OUT, { recursive: true });
 await writeFile(join(OUT, "report.json"), `${JSON.stringify({ results }, null, 2)}\n`);

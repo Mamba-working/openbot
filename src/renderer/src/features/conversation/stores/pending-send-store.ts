@@ -209,13 +209,38 @@ export function createPendingSendStore(saving: PendingSendSaving) {
     return { online: deliverers.get(send.clientMessageId)?.online() ?? false, repeatSafe: null };
   }
 
-  function takenElsewhere(send: PendingSend): boolean {
-    if (!savedIds.has(send.clientMessageId)) return false;
+  function savedElsewhere(send: PendingSend): SavedSend | "missing" | null {
+    if (!savedIds.has(send.clientMessageId)) return null;
     const saved = readSavedSend(send.clientMessageId);
-    if (saved === "unavailable") return false;
-    if (saved === "missing") return true;
-    send.firstAttemptAt = saved.entry.firstAttemptAt ?? send.firstAttemptAt;
-    return false;
+    if (saved === "unavailable") return null;
+    return saved === "missing" ? saved : saved.entry;
+  }
+
+  function follow(send: PendingSend, saved: SavedSend): PendingSendState {
+    const savedApproval = saved.approvedAt ?? "";
+    const ownApproval = send.approvedAt ?? "";
+    if (savedApproval < ownApproval) return send.state;
+    if (saved.failed && send.state === "waiting") {
+      stopConnectionWait(send.clientMessageId);
+      send.approvedAt = saved.approvedAt;
+      send.firstAttemptAt = saved.firstAttemptAt ?? send.firstAttemptAt;
+      send.retrySafe = saved.retrySafe;
+      send.state = "failed";
+      send.held = false;
+    } else if (!saved.failed && savedApproval > ownApproval && send.state !== "sending" && send.state !== "sent") {
+      send.approvedAt = saved.approvedAt;
+      send.error = null;
+      send.errorReference = null;
+      if (send.state !== "waiting") send.held = true;
+      send.state = "waiting";
+    }
+    return send.state;
+  }
+
+  function finishElsewhere(key: string, send: PendingSend): void {
+    drop(key, send);
+    publish(key);
+    pump(key);
   }
 
   function hold(key: string): void {
@@ -242,11 +267,17 @@ export function createPendingSendStore(saving: PendingSendSaving) {
     const next = queue.find(pendingSendHoldsQueue);
     if (next?.state !== "waiting" || connectionTimers.has(next.clientMessageId)) return;
     const remote = next.target.serverId !== LOCAL_SERVER_ID;
-    if (remote && takenElsewhere(next)) {
-      drop(key, next);
-      publish(key);
-      pump(key);
+    const elsewhere = savedElsewhere(next);
+    if (elsewhere === "missing") {
+      finishElsewhere(key, next);
       return;
+    }
+    if (elsewhere) {
+      next.firstAttemptAt = elsewhere.firstAttemptAt ?? next.firstAttemptAt;
+      if (follow(next, elsewhere) === "failed") {
+        publish(key);
+        return;
+      }
     }
     if (remote && pendingSendExpired(next)) {
       next.state = "expired";
@@ -319,7 +350,14 @@ export function createPendingSendStore(saving: PendingSendSaving) {
           const again =
             ("connectionDrop" in result && result.connectionDrop) || ("notDelivered" in result && result.notDelivered);
           if (again && pendingSendRetrySafe(next)) {
-            if (!waitForConnection(key, next)) failAfterConnectionDrop(next);
+            const latest = savedElsewhere(next);
+            if (latest === "missing") {
+              finishElsewhere(key, next);
+              return;
+            }
+            next.state = "waiting";
+            const waits = !latest || follow(next, latest) === "waiting";
+            if (waits && !waitForConnection(key, next)) failAfterConnectionDrop(next);
           } else {
             next.state = "failed";
             next.error = result.error;
@@ -355,8 +393,10 @@ export function createPendingSendStore(saving: PendingSendSaving) {
       window.setTimeout(() => {
         connectionTimers.delete(id);
         if (find(key, id) !== send || send.state !== "waiting") return;
-        if (!serverFor(send).online && !waitForConnection(key, send)) failAfterConnectionDrop(send);
-        save(send);
+        if (!serverFor(send).online && !waitForConnection(key, send)) {
+          failAfterConnectionDrop(send);
+          save(send);
+        }
         publish(key);
         pump(key);
       }, connectionRetryDelay(attempt)),
@@ -523,7 +563,13 @@ export function createPendingSendStore(saving: PendingSendSaving) {
 
   function take(saved: SavedSend): void {
     const key = composerDraftKey(saved.target);
-    if (find(key, saved.clientMessageId)) return;
+    const known = find(key, saved.clientMessageId);
+    if (known) {
+      if (!savedIds.has(saved.clientMessageId)) return;
+      follow(known, saved);
+      publish(key);
+      return;
+    }
     const send = restoredSend(saved);
     savedIds.add(saved.clientMessageId);
     queues.set(key, [...(queues.get(key) ?? []), send]);
@@ -535,9 +581,7 @@ export function createPendingSendStore(saving: PendingSendSaving) {
     for (const key of queues.keys()) {
       const send = find(key, clientMessageId);
       if (!send || send.state === "sending" || send.state === "sent") continue;
-      drop(key, send);
-      publish(key);
-      pump(key);
+      finishElsewhere(key, send);
     }
   }
 
