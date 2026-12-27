@@ -18,7 +18,9 @@ import { useReducedMotion } from "@/shared/lib/motion";
 import { useText } from "@/shared/lib/text";
 import { X } from "@/shared/ui/icons";
 import type { ImageDimensions } from "../model/image-dimensions";
+import { useAttachmentDownload } from "../model/large-files";
 import { PLACEHOLDER_IMAGE, useAttachmentFile } from "./attachment-preview";
+import { ChatAttachmentView } from "./chat-attachment";
 import { isViewableImage, useChatImageSource } from "./chat-image-viewer";
 import { ImageGenerationCanvas } from "./image-generation-canvas";
 
@@ -72,10 +74,12 @@ export function ChatImageGeneration({
     attachment ?? PLACEHOLDER_IMAGE,
     status === "completed" && Boolean(attachment),
   );
+  const { download } = useAttachmentDownload(serverId, attachment ?? PLACEHOLDER_IMAGE);
   const unavailable = status === "completed" && !attachment;
   const downloadFailed = Boolean(file.query.error) || previewError;
   const failed = status === "failed" || status === "interrupted" || unavailable || downloadFailed;
   const ready = status === "completed" && Boolean(file.uri) && !downloadFailed;
+  const waitsForTap = status === "completed" && !file.uri && !downloadFailed && download !== "download";
   const source = useChatImageSource(
     ready && attachment && isViewableImage(attachment) ? attachment.id : null,
     FRAME_RADIUS,
@@ -115,6 +119,23 @@ export function ChatImageGeneration({
             ? sourceText(generation.error)
             : t("mobile.chat.imageGeneration.wasInterrupted")
           : null;
+  const prompt = generation.prompt ? (
+    <Typography.Paragraph type="body-xs" numberOfLines={2} className="text-muted">
+      “{generation.prompt}”
+    </Typography.Paragraph>
+  ) : null;
+
+  if (attachment && waitsForTap)
+    return (
+      <View className="max-w-full gap-2" accessibilityLiveRegion="polite">
+        <ChatAttachmentView attachment={attachment} serverId={serverId} />
+        {prompt ? (
+          <View className="px-1" style={{ maxWidth: frame.width }}>
+            {prompt}
+          </View>
+        ) : null}
+      </View>
+    );
 
   return (
     <View className="max-w-full gap-2" accessibilityLiveRegion="polite">
@@ -192,11 +213,7 @@ export function ChatImageGeneration({
               {label}
             </Typography.Paragraph>
           ) : null}
-          {generation.prompt ? (
-            <Typography.Paragraph type="body-xs" numberOfLines={2} className="text-muted">
-              “{generation.prompt}”
-            </Typography.Paragraph>
-          ) : null}
+          {prompt}
           {error ? (
             <Typography.Paragraph type="body-xs" accessibilityRole="alert" className="text-danger-text">
               {error}
