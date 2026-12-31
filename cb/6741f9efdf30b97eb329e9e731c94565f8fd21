@@ -1,0 +1,19 @@
+changelog.d/fix-claude-opus-discovery.md
+  s_586dd5e1147d4e::t_288cee46514289 1-4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.4.57-trip",
+  "base_commit_sha": "cb6741f9efdf30b97eb329e9e731c94565f8fd21",
+  "prompts": {},
+  "sessions": {
+    "s_586dd5e1147d4e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2cba3-e8e8-73a3-8df6-682c54e11fc2",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "unknown"
+    }
+  }
+}
